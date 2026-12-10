@@ -1,0 +1,329 @@
+"""A bounded StateGraph. The checkpointer serializes plain data only."""
+
+import time
+from typing import TypedDict
+
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph import END, START, StateGraph
+from pydantic import BaseModel
+
+from .context import optimize, public
+from .conversation import SCHEMA, recent
+from .gemini import QuotaError
+from .generation import Answer, abstain, assess, citations, generate
+from .knowledge import augment
+from .query import Query, Scope, analyze
+from .retrieval import BRANCHES, rerank, retrieve
+
+
+class State(TypedDict, total=False):
+    original_query: str
+    history: list
+    analysis: dict
+    active: list
+    filters: dict
+    candidates: dict
+    selected: dict
+    context: list
+    answer: dict
+    verified: bool
+    references: list
+    missing: list
+    follow_up: str
+    retry_count: int
+    hops: int
+    calls: int
+    tokens: int
+    trace: list
+    next: str
+    schema_version: int
+    corpus: str
+    failure: str
+    timings: dict
+
+
+class Limit(RuntimeError):
+    pass
+
+
+class Bridge(BaseModel):
+    supported: bool
+
+
+class Assistant:
+    def __init__(
+        self,
+        cfg,
+        chapters,
+        name,
+        client,
+        store,
+        model,
+        llm,
+        ranker,
+        checkpoint=None,
+        extensions=None,
+        diagnostic=None,
+    ):
+        self.cfg = cfg
+        self.llm = llm
+
+        def analysis(s):
+            history = recent(llm, cfg, s.get("history", []))
+            a = analyze(llm, s["original_query"], history, chapters, extensions)
+            if diagnostic == "raw" and a.retrieval_queries:
+                scope = Scope(
+                    book_ids=sorted({b for q in a.retrieval_queries for b in q.filters.book_ids}),
+                    chapter_numbers=sorted(
+                        {n for q in a.retrieval_queries for n in q.filters.chapter_numbers}
+                    ),
+                )
+                a.retrieval_queries = [
+                    Query(
+                        query_id="raw",
+                        query=a.original_query,
+                        route="filtered" if scope.qdrant() else "global",
+                        filters=scope,
+                    )
+                ]
+            return dict(
+                history=history,
+                analysis=a.model_dump(),
+                active=[q.model_dump() for q in a.retrieval_queries],
+                filters={q.query_id: q.filters.model_dump() for q in a.retrieval_queries},
+            )
+
+        def route(s):
+            if s["active"]:
+                return dict(next="retrieve")
+            a = s["analysis"]
+            msg = a["clarification_question"] or (
+                "Hello! What would you like to know about the seven novels?"
+                if a["domain"] == "conversational"
+                else "I can help with questions about the seven Harry Potter novels."
+            )
+            return dict(
+                next="finish",
+                answer=Answer(
+                    answer=msg, citations=[], insufficient_evidence=a["action"] == "clarify"
+                ).model_dump(),
+            )
+
+        def queries(s):
+            return [Query.model_validate(q) for q in s["active"]]
+
+        def search(s):
+            qs = queries(s)
+            self.charge(len(qs))
+            branches = (diagnostic,) if diagnostic in BRANCHES else BRANCHES
+            new, timing = retrieve(client, name, qs, model, cfg.concurrency, branches)
+            if extensions:
+                enabled = ("graph", "raptor") if extensions == "both" else (extensions,)
+                for kind in enabled:
+                    if kind not in s["analysis"].get("sources", []):
+                        continue
+                    self.charge(1)
+                    augment(kind, name, store, client, model, qs, new, cfg)
+            combined = dict(s["candidates"])
+            for cid, item in new.items():
+                if cid in combined:
+                    item["matches"] = {**combined[cid]["matches"], **item["matches"]}
+                combined[cid] = item
+            return dict(candidates=combined, hops=s["hops"] + 1, timings={**s["timings"], **timing})
+
+        def rank(s):
+            self.charge(1)
+            qs = queries(s)
+            current = rerank(s["candidates"], qs, None if diagnostic == "no-rerank" else ranker)
+            for cid, item in s["selected"].items():
+                if cid in current:
+                    current[cid]["matches"].update(item["matches"])
+                else:
+                    current[cid] = item
+            return dict(selected=current, candidates=s["candidates"])
+
+        def context(s):
+            return dict(
+                context=optimize(store, s["selected"], s["original_query"], s["history"], llm, cfg)
+            )
+
+        def evaluate(s):
+            verdict = assess(llm, s["original_query"], s["context"])
+            covered = {q for r in s["context"] for q in r["matches"]}
+            missing = [
+                q
+                for i, q in enumerate(s["filters"])
+                if q not in covered
+                and not any(
+                    f"retry-{attempt}-{i}" in covered for attempt in range(1, s["retry_count"] + 1)
+                )
+            ]
+            if verdict.supported and not missing and s["context"]:
+                return dict(next="generate", missing=[])
+            follow = verdict.follow_up
+            if follow and verdict.basis_ids:
+                basis = [e for e in s["context"] if e["id"] in verdict.basis_ids]
+                if {e["id"] for e in basis} != set(verdict.basis_ids) or not llm.ask(
+                    "Do the passages directly establish the intermediate fact required by this next question?",
+                    dict(question=follow, passages=public(basis)),
+                    Bridge,
+                ).supported:
+                    follow = None
+            elif follow:
+                # Unsupported new entities must not enter an ungrounded correction.
+                import re
+
+                def terms(txt):
+                    return set(re.findall(r"\b[A-Z][a-z]+\b", txt))
+
+                if (
+                    terms(follow)
+                    - terms(s["analysis"]["standalone_query"])
+                    - {"Who", "Where", "What", "Why", "When", "How", "Which"}
+                ):
+                    follow = None
+            return dict(next="correct", missing=verdict.missing + missing, follow_up=follow or "")
+
+        def respond(s):
+            a = generate(llm, s["original_query"], s["history"], s["context"])
+            return dict(answer=a.model_dump())
+
+        def verify(s):
+            a = Answer.model_validate(s["answer"])
+            refs = citations(a, s["context"])
+            cited = [r for r in s["context"] if r["id"] in a.citations]
+            if refs and assess(llm, s["original_query"], cited, a).supported:
+                return dict(verified=True, references=refs, next="finish")
+            return dict(
+                verified=False,
+                references=[],
+                next="correct",
+                missing=["Unverified answer"],
+                follow_up="",
+                answer=abstain().model_dump(),
+            )
+
+        def correct(s):
+            if s["retry_count"] >= cfg.retries or s["hops"] >= cfg.hops:
+                return dict(next="finish", answer=abstain().model_dump())
+            new = []
+            for i, base in enumerate(s["analysis"]["retrieval_queries"]):
+                q = Query.model_validate(base)
+                q.query_id = f"retry-{s['retry_count'] + 1}-{i}"
+                q.query = s["follow_up"] or (
+                    q.query + " Find direct textual evidence for the requested fact."
+                )
+                new.append(q.model_dump())
+            return dict(active=new, retry_count=s["retry_count"] + 1, next="retrieve")
+
+        def finish(s):
+            a = s.get("answer") or abstain().model_dump()
+            if s.get("active") and not s["verified"]:
+                a = abstain().model_dump()
+            return dict(
+                answer=a,
+                history=s.get("history", [])
+                + [dict(user=s["original_query"], assistant=a["answer"])],
+                calls=self.calls,
+                tokens=self.tokens,
+                trace=s["trace"] + ["finish"],
+            )
+
+        def wrap(label, fn):
+            def invoke(s):
+                started = time.perf_counter()
+                try:
+                    self.charge(0)
+                    result = fn(s)
+                    self.charge(0)
+                except (QuotaError, Limit, TimeoutError, ValueError, ConnectionError) as exc:
+                    result = dict(
+                        next="finish",
+                        failure=type(exc).__name__,
+                        answer=abstain().model_dump(),
+                        verified=False,
+                        references=[],
+                    )
+                times = result.get("timings", s["timings"]).copy()
+                times[label] = times.get(label, 0) + time.perf_counter() - started
+                return dict(result, trace=s["trace"] + [label], timings=times)
+
+            return invoke
+
+        graph = StateGraph(State)
+        nodes = dict(
+            analyze=analysis,
+            route=route,
+            retrieve=search,
+            rerank=rank,
+            optimize=context,
+            assess=evaluate,
+            generate=respond,
+            verify=verify,
+            correct=correct,
+        )
+        fixed = dict(
+            analyze="route",
+            retrieve="rerank",
+            rerank="optimize",
+            optimize="assess",
+            generate="verify",
+        )
+        graph.add_edge(START, "analyze")
+        for key, fn in nodes.items():
+            graph.add_node(key, wrap(key, fn))
+            graph.add_conditional_edges(
+                key, lambda s, k=key: "finish" if s.get("failure") else fixed.get(k, s.get("next"))
+            )
+        graph.add_node("finish", finish)
+        graph.add_edge("finish", END)
+        self.graph = graph.compile(checkpointer=checkpoint or InMemorySaver())
+        self.name = name
+
+    def charge(self, tools, tokens=0):
+        self.calls += tools
+        self.tokens += tokens
+        if (
+            self.calls > self.cfg.tool_calls
+            or self.tokens > self.cfg.token_limit
+            or time.monotonic() > self.deadline
+        ):
+            raise Limit("Turn budget reached")
+
+    def run(self, text, thread, history=None):
+        config = {"configurable": {"thread_id": thread}, "recursion_limit": 48}
+        prev = self.graph.get_state(config).values
+        if prev and (prev.get("schema_version") != SCHEMA or prev.get("corpus") != self.name):
+            raise ValueError("Incompatible thread. Use new or reset.")
+        self.deadline = time.monotonic() + self.cfg.seconds
+        self.tokens = self.calls = 0
+        self.llm.guard = lambda tokens: self.charge(1, tokens)
+        try:
+            return self.graph.invoke(
+                dict(
+                    original_query=text,
+                    trace=[],
+                    timings={},
+                    retry_count=0,
+                    hops=0,
+                    history=history if history is not None else prev.get("history", []),
+                    corpus=self.name,
+                    schema_version=SCHEMA,
+                    active=[],
+                    analysis={},
+                    filters={},
+                    context=[],
+                    candidates={},
+                    selected={},
+                    verified=False,
+                    references=[],
+                    missing=[],
+                    answer={},
+                    failure="",
+                    next="",
+                    follow_up="",
+                ),
+                config,
+            )
+        finally:
+            self.llm.guard = None

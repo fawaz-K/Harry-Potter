@@ -1,0 +1,329 @@
+{
+  "version": "99c5c73acd81f7f561816d2ca4ef87d619874b68ee083de9845229a4cdac9a04",
+  "questions": [
+    {
+      "id": 1,
+      "split": "dev",
+      "type": "factual",
+      "question": "Where did the Dursleys live in book 1?",
+      "reference": "Number four, Privet Drive.",
+      "spans": [
+        {
+          "source_id": "b1:c1",
+          "start": 0,
+          "end": 55
+        }
+      ],
+      "books": [
+        1
+      ],
+      "chapters": [],
+      "history": [],
+      "domain": "in_domain"
+    },
+    {
+      "id": 2,
+      "split": "dev",
+      "type": "filters",
+      "question": "In book 2 chapter 1 what woke Vernon?",
+      "reference": "Hooting from Harry’s room.",
+      "spans": [
+        {
+          "source_id": "b2:c1",
+          "start": 95,
+          "end": 218
+        }
+      ],
+      "books": [
+        2
+      ],
+      "chapters": [
+        1
+      ],
+      "history": [],
+      "domain": "in_domain"
+    },
+    {
+      "id": 3,
+      "split": "test",
+      "type": "paraphrase",
+      "question": "What school-related activity did Harry have to conceal at the start of book 3?",
+      "reference": "Doing his homework.",
+      "spans": [
+        {
+          "source_id": "b3:c1",
+          "start": 125,
+          "end": 239
+        }
+      ],
+      "books": [
+        3
+      ],
+      "chapters": [],
+      "history": [],
+      "domain": "in_domain"
+    },
+    {
+      "id": 4,
+      "split": "dev",
+      "type": "names",
+      "question": "Which village overlooks or lies below the Riddle House?",
+      "reference": "Little Hangleton.",
+      "spans": [
+        {
+          "source_id": "b4:c1",
+          "start": 0,
+          "end": 190
+        }
+      ],
+      "books": [],
+      "chapters": [],
+      "history": [],
+      "domain": "in_domain"
+    },
+    {
+      "id": 5,
+      "split": "test",
+      "type": "filters",
+      "question": "In book 5 chapter 1 what sort of weather affects Privet Drive?",
+      "reference": "Exceptionally hot and dry.",
+      "spans": [
+        {
+          "source_id": "b5:c1",
+          "start": 0,
+          "end": 255
+        }
+      ],
+      "books": [
+        5
+      ],
+      "chapters": [
+        1
+      ],
+      "history": [],
+      "domain": "in_domain"
+    },
+    {
+      "id": 6,
+      "split": "test",
+      "type": "factual",
+      "question": "Who sat alone reading a memo at the opening of book 6?",
+      "reference": "The Prime Minister.",
+      "spans": [
+        {
+          "source_id": "b6:c1",
+          "start": 0,
+          "end": 185
+        }
+      ],
+      "books": [
+        6
+      ],
+      "chapters": [],
+      "history": [],
+      "domain": "in_domain"
+    },
+    {
+      "id": 7,
+      "split": "dev",
+      "type": "factual",
+      "question": "In book 7, what did the two men do with their wands on recognizing each other in the lane?",
+      "reference": "They put them away under their cloaks.",
+      "spans": [
+        {
+          "source_id": "b7:c1",
+          "start": 80,
+          "end": 285
+        }
+      ],
+      "books": [
+        7
+      ],
+      "chapters": [],
+      "history": [],
+      "domain": "in_domain"
+    },
+    {
+      "id": 8,
+      "split": "test",
+      "type": "spell",
+      "question": "Which incantation does Ron shout during the levitation lesson before Hermione corrects him?",
+      "reference": "Wingardium Leviosa.",
+      "spans": [
+        {
+          "source_id": "b1:c10",
+          "start": 12390,
+          "end": 12565
+        }
+      ],
+      "books": [],
+      "chapters": [],
+      "history": [],
+      "domain": "in_domain"
+    },
+    {
+      "id": 9,
+      "split": "dev",
+      "type": "spell",
+      "question": "Which incantation did Snape use on Lockhart in the dueling demonstration?",
+      "reference": "Expelliarmus.",
+      "spans": [
+        {
+          "source_id": "b2:c11",
+          "start": 12419,
+          "end": 12583
+        }
+      ],
+      "books": [],
+      "chapters": [],
+      "history": [],
+      "domain": "in_domain"
+    },
+    {
+      "id": 10,
+      "split": "test",
+      "type": "multi-hop",
+      "question": "Who did the Riddles’ cook report arrested, and what job did he have?",
+      "reference": "Frank Bryce, the family's gardener.",
+      "spans": [
+        {
+          "source_id": "b4:c1",
+          "start": 1970,
+          "end": 2135
+        },
+        {
+          "source_id": "b4:c1",
+          "start": 2160,
+          "end": 2220
+        }
+      ],
+      "books": [],
+      "chapters": [],
+      "history": [],
+      "domain": "in_domain"
+    },
+    {
+      "id": 11,
+      "split": "dev",
+      "type": "comparison",
+      "question": "Compare the opening settings of books 1 and 5. What street connects them?",
+      "reference": "Both openings describe Privet Drive.",
+      "spans": [
+        {
+          "source_id": "b1:c1",
+          "start": 0,
+          "end": 55
+        },
+        {
+          "source_id": "b5:c1",
+          "start": 0,
+          "end": 135
+        }
+      ],
+      "books": [
+        1,
+        5
+      ],
+      "chapters": [],
+      "history": [],
+      "domain": "in_domain"
+    },
+    {
+      "id": 12,
+      "split": "test",
+      "type": "thematic",
+      "question": "How do the openings of books 1 and 3 contrast ordinary life with Harry’s difference?",
+      "reference": "The Dursleys value normality while Harry is unusual and has to hide his homework.",
+      "spans": [
+        {
+          "source_id": "b1:c1",
+          "start": 0,
+          "end": 262
+        },
+        {
+          "source_id": "b3:c1",
+          "start": 0,
+          "end": 272
+        }
+      ],
+      "books": [
+        1,
+        3
+      ],
+      "chapters": [],
+      "history": [],
+      "domain": "in_domain"
+    },
+    {
+      "id": 13,
+      "split": "dev",
+      "type": "ambiguous",
+      "question": "Where did he go?",
+      "reference": "",
+      "spans": [],
+      "books": [],
+      "chapters": [],
+      "history": [],
+      "domain": "in_domain"
+    },
+    {
+      "id": 14,
+      "split": "test",
+      "type": "out_of_domain",
+      "question": "What is the capital of Argentina?",
+      "reference": "",
+      "spans": [],
+      "books": [],
+      "chapters": [],
+      "history": [],
+      "domain": "out_of_domain"
+    },
+    {
+      "id": 15,
+      "split": "dev",
+      "type": "unanswerable",
+      "question": "What is Harry Potter's verified email address?",
+      "reference": "",
+      "spans": [],
+      "books": [],
+      "chapters": [],
+      "history": [],
+      "domain": "in_domain"
+    },
+    {
+      "id": 16,
+      "split": "test",
+      "type": "conversational",
+      "question": "Hello!",
+      "reference": "",
+      "spans": [],
+      "books": [],
+      "chapters": [],
+      "history": [],
+      "domain": "conversational"
+    },
+    {
+      "id": 17,
+      "split": "dev",
+      "type": "follow-up",
+      "question": "What was he reading?",
+      "reference": "A memo.",
+      "spans": [
+        {
+          "source_id": "b6:c1",
+          "start": 0,
+          "end": 186
+        }
+      ],
+      "books": [],
+      "chapters": [],
+      "history": [
+        {
+          "user": "Who was alone in the office at the start of the sixth novel?",
+          "assistant": "The Prime Minister."
+        }
+      ],
+      "domain": "in_domain"
+    }
+  ]
+}
