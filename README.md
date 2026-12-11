@@ -4,7 +4,7 @@ Python 3.12 CLI for a private, edition-specific seven-book corpus. See [verifica
 
 ## This workspace
 
-The combined PDF has already been prepared in `data/corpus`. The seven text files, manifest, models, databases and run outputs stay local and are excluded from Git. The ongoing CPU build uses the official Windows Qdrant 1.17.0 executable, with the private database under `.runtime/local`. Check progress without starting another writer.
+The combined PDF has already been prepared in `data/corpus`. The seven text files, manifest, models, databases and run outputs stay local and are excluded from Git. The local build uses the official Windows Qdrant 1.17.0 executable, with the private database under `.runtime/local`. Check progress without starting another writer.
 
 ```powershell
 .\.venv\Scripts\hp.exe status --experiment A
@@ -12,6 +12,27 @@ The combined PDF has already been prepared in `data/corpus`. The seven text file
 ```
 
 After completion use `hp inspect --experiment A`. If the computer was restarted, run `.\scripts\start-local.ps1` and repeat the ingestion command to resume. The script requires the verified native binary in this workspace. A new Docker volume will not contain the native server's indexes. Keep the server, corpus, cache and SQLite files together when backing up.
+
+### GPU indexing in this workspace
+
+The local A/B queue uses `.venv-gpu` with PyTorch 2.8.0+cu128 and `cuda:0`. To resume **only after the previous queue has stopped**, start the same Qdrant server and run the following from the project root.
+
+```powershell
+.\scripts\finish-local.ps1 -Device cuda:0
+```
+
+This runs ingestion, verification and development benchmarks for A then B without Gemini. The original CPU environment remains available with `-Device cpu`. Both use the same model revision, FP32, batch size 8, cache, chapter checkpoints and Qdrant collection IDs. Never run both writers at once. The device setting is local to the queue. The separate chat and preview commands keep their existing settings.
+
+To reproduce the GPU environment on this Windows machine, use these commands only when setting up a new environment.
+
+```powershell
+uv venv --python .venv/Scripts/python.exe .venv-gpu
+uv pip install --python .venv-gpu/Scripts/python.exe "torch==2.8.0+cu128" --index-url https://download.pytorch.org/whl/cu128 --no-deps
+uv pip install --python .venv-gpu/Scripts/python.exe -c requirements.lock -e ".[models,eval,test]" "torch==2.8.0+cu128"
+uv pip check --python .venv-gpu/Scripts/python.exe
+```
+
+With pinned weights on disk and cached first-chapter vectors, `.\.venv-gpu\Scripts\python.exe scripts/check-cuda.py` compares a fresh batch to the cache and times three warm encoding calls. The benchmark uses a temporary directory and does not update the index. For the original handoff at book 3, chapter 14, the CPU had committed 1,430 children across 49 sections. The eight-passage test reserved 2,422 MiB at peak and took a median 0.80 seconds per warm batch on the RTX 4050. These figures exclude Qdrant uploads and disk writes.
 
 ## Fresh installation
 
