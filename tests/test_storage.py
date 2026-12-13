@@ -3,10 +3,11 @@ import os
 import numpy as np
 import pytest
 from qdrant_client import QdrantClient
+from sample_books import fixture
 from test_chunks import Fake
 
-from hp_rag.config import COLLECTIONS, Settings
-from hp_rag.ingest import fixture, load
+from hp_rag.config import Settings
+from hp_rag.ingest import load
 from hp_rag.models import BGE, CrossEncoder, Vector
 from hp_rag.storage import Store, ingest, inspect
 
@@ -34,21 +35,19 @@ def test_invalid():
 
 
 @pytest.mark.skipif(not os.getenv("HP_TEST_SERVER"), reason="requires isolated Qdrant")
-@pytest.mark.parametrize("exp", list("ABCD"))
-def test_server(tmp_path, monkeypatch, exp):
+def test_server(tmp_path, monkeypatch):
     cfg = Settings(root=tmp_path)
     v, ch = load(fixture(tmp_path))
     client = QdrantClient(url=os.environ["HP_TEST_SERVER"], timeout=20)
     assert client.info().version == "1.17.0"
-    monkeypatch.setitem(
-        COLLECTIONS, exp, "hp_test_fixture" if exp == "A" else "hp_test_fixture_" + exp
-    )
+    alias = "hp_test_fixture"
+    monkeypatch.setattr("hp_rag.storage.COLLECTION", alias)
     store = Store(tmp_path)
-    report = ingest(client, store, Encoder(), Fake(), cfg, v, ch, exp)
+    report = ingest(client, store, Encoder(), cfg, v, ch)
     assert report["points"] == 14 and report["parents"] == 14
-    assert report == ingest(client, store, None, None, cfg, v, ch, exp)
-    assert inspect(client, Store(tmp_path), COLLECTIONS[exp], v)["points"] == 14
-    assert set(client.get_collection(COLLECTIONS[exp]).payload_schema) >= {
+    assert report == ingest(client, store, None, cfg, v, ch)
+    assert inspect(client, store, report["build"], v, ch)["points"] == 14
+    assert set(client.get_collection(alias).payload_schema) >= {
         "book_id",
         "chapter_number",
         "parent_id",

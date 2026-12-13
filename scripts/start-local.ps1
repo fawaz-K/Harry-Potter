@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $binary = Join-Path $root '.runtime/server/qdrant.exe'
 $storage = Join-Path $root '.runtime/local'
-if (!(Test-Path -LiteralPath $binary)) { throw 'Native Qdrant missing. See README for Compose setup.' }
+if (!(Test-Path -LiteralPath $binary)) { throw 'Place Qdrant 1.17.0 in .runtime/server/qdrant.exe. See README.md.' }
 if (Get-NetTCPConnection -LocalPort 6333,6334 -State Listen -ErrorAction SilentlyContinue) {
     throw 'A service already occupies port 6333 or 6334. Check the existing Qdrant instance.'
 }

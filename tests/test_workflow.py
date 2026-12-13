@@ -1,13 +1,14 @@
 import json
 from types import SimpleNamespace
 
+from sample_books import fixture
 from test_storage import Encoder
 
 from hp_rag.chunking import hierarchy
 from hp_rag.config import Settings
-from hp_rag.conversation import reset, saver
-from hp_rag.generation import Answer, Verdict
-from hp_rag.ingest import fixture, load
+from hp_rag.conversation import recent, reset, saver
+from hp_rag.generation import Answer, Verdict, Verification
+from hp_rag.ingest import load
 from hp_rag.orchestration import Assistant
 from hp_rag.query import Analysis, Query
 from hp_rag.storage import Store
@@ -27,6 +28,8 @@ class Mock:
                 domain="conversational" if chat else "in_domain",
                 retrieval_queries=[] if chat else [Query(query_id="one", query=q, route="global")],
             )
+        if schema == Verification:
+            return Verification(supported=self.supported)
         if schema == Verdict:
             return Verdict(
                 supported=self.supported,
@@ -54,17 +57,23 @@ class Client:
         return SimpleNamespace(points=[SimpleNamespace(payload=self.child, score=0.04)])
 
 
-def create(tmp_path, checkpoint=None, llm=None, **kw):
+def create(tmp_path, checkpoint=None, llm=None, interactive=False, **kw):
     cfg = Settings(root=tmp_path, **kw)
     v, ch = load(fixture(tmp_path))
     store = Store(tmp_path)
-    p, cc = next(hierarchy(ch[0], v, "A", Encoder(), cfg))
+    p, cc = next(hierarchy(ch[0], v, Encoder(), cfg))
     with store.db:
         store.db.execute(
             "INSERT OR REPLACE INTO parents VALUES(?,?)", (p["parent_id"], json.dumps(p))
         )
     llm = llm or Mock()
-    return Assistant(cfg, ch, "test", Client(cc[0]), store, Encoder(), llm, llm, checkpoint)
+    from hp_rag.chat import ChatSession
+
+    encoder = Encoder()
+    session = ChatSession(encoder, llm) if interactive else None
+    return Assistant(
+        cfg, ch, "test", Client(cc[0]), store, encoder, llm, llm, checkpoint, session=session
+    )
 
 
 def test_flow(tmp_path):
@@ -88,15 +97,28 @@ def test_flow(tmp_path):
     result = app.run("Which key?", "a")
     assert (
         result["retry_count"] == 2
-        and result["hops"] == 3
+        and result["hops"] == 2
         and result["answer"]["insufficient_evidence"]
     )
-    assert len(result["candidates"][next(iter(result["candidates"]))]["matches"]) == 3
+    assert len(result["candidates"][next(iter(result["candidates"]))]["matches"]) == 2
 
 
 def test_limits(tmp_path):
     result = create(tmp_path, tool_calls=1).run("Who?", "a")
     assert result["failure"] == "Limit" and not result["verified"]
+
+
+def test_long_history_keeps_recent_turns_and_condenses_only_older_ones(tmp_path):
+    cfg = Settings(root=tmp_path, recent_turns=2, history_limit=10)
+    turns = [dict(user=f"Question {i}", assistant=f"Answer {i}") for i in range(4)]
+
+    class Historian(Mock):
+        def ask(self, instruction, data, schema, **kwargs):
+            assert data == turns[:2]
+            return schema(summary="Earlier conversation")
+
+    assert recent(Historian(), cfg, turns) == [dict(summary="Earlier conversation"), *turns[2:]]
+    assert recent(Mock(), cfg, turns[-2:]) == turns[-2:]
 
 
 def test_restart(tmp_path):

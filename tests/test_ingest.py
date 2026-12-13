@@ -1,6 +1,7 @@
 import pytest
+from sample_books import fixture
 
-from hp_rag.ingest import fixture, load
+from hp_rag.ingest import load
 
 
 def test_corpus(tmp_path):

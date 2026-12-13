@@ -101,7 +101,7 @@ PyMuPDF==1.27.2.2
 pytest==9.0.2
 python-dateutil==4.0.0
 python-dotenv==1.2.4
-pywin32==312
+pywin32==312; sys_platform == "win32"
 PyYAML==6.0.4
 qdrant-client==1.17.0
 ragas==0.4.3

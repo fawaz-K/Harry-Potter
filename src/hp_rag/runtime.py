@@ -1,49 +1,24 @@
-"""CLI wiring and experiment runner. Per-question reports never contain book text."""
+"""Chat and evaluation. Per-question reports never contain book text."""
 
 import asyncio
 import json
+import logging
+import os
 import time
 import uuid
 
 from pydantic import BaseModel
 
+from .chat import ChatSession
 from .config import digest
 from .conversation import saver
 from .evaluation import aggregate, dataset, grade, manifest, metrics, ranked, usage
 from .gemini import QuotaError
-from .knowledge import build
 from .orchestration import Assistant
-from .query import Query, Scope
-from .retrieval import BRANCHES, search
 
 
 class Intent(BaseModel):
     preserved: bool
-
-
-def measure(client, name, model, q):
-    scope = Scope(book_ids=q["books"], chapter_numbers=q["chapters"])
-    query = Query(
-        query_id="raw",
-        query=q["question"],
-        route="filtered" if scope.qdrant() else "global",
-        filters=scope,
-    )
-    vector = model.encode([query.query])[0]
-    row = {}
-    for branch in (*BRANCHES, "hybrid"):
-        hits, elapsed = search(
-            client, name, query, vector, BRANCHES if branch == "hybrid" else (branch,)
-        )
-        row[branch + "_seconds"] = elapsed
-        row[branch + "_count"] = len(hits)
-        row.update(
-            {
-                f"{branch}_{k}@30": v
-                for k, v in metrics([p.payload for p in hits], q["spans"], 30).items()
-            }
-        )
-    return row
 
 
 def score(app, q, llm, model):
@@ -87,16 +62,27 @@ def score(app, q, llm, model):
     return row
 
 
-def execute(args, cfg, version, chapters, exp, name, client, store, model, llm, ranker):
+def execute(args, cfg, version, chapters, name, client, store, model, llm, ranker):
     cmd = args.command
-    if cmd in ("raptor", "graph"):
-        print(json.dumps(dict(kind=cmd, count=build(cmd, name, client, store, model, llm, cfg))))
-        return
     checkpoint = saver(cfg) if cmd in ("query", "chat") else None
-    ext = getattr(args, "extensions", None)
-    diagnostic = getattr(args, "diagnostic", None)
+    session = None
+    if checkpoint:
+        session = ChatSession(
+            model,
+            ranker,
+            preload=cfg.device.startswith("cuda") and os.getenv("HF_HUB_OFFLINE") == "1",
+        )
     app = Assistant(
-        cfg, chapters, name, client, store, model, llm, ranker, checkpoint, ext, diagnostic
+        cfg,
+        chapters,
+        name,
+        client,
+        store,
+        model,
+        llm,
+        ranker,
+        checkpoint,
+        session=session,
     )
     if checkpoint:
         try:
@@ -106,7 +92,22 @@ def execute(args, cfg, version, chapters, exp, name, client, store, model, llm, 
                 )
                 if not question or question == "/quit":
                     break
+                start = time.perf_counter()
+                waits, backoff, calls = llm.wait_seconds, llm.backoff_seconds, llm.calls
                 result = app.run(question, args.thread)
+                logging.getLogger(__name__).info(
+                    "Turn %.1fs | %s requests %d | local rate wait %.1fs | backoff %.1fs | %s",
+                    time.perf_counter() - start,
+                    llm.provider,
+                    llm.calls - calls,
+                    llm.wait_seconds - waits,
+                    llm.backoff_seconds - backoff,
+                    " ".join(
+                        f"{stage}={result['timings'][stage]:.1f}s"
+                        for stage in dict.fromkeys(result["trace"])
+                        if stage in result["timings"]
+                    ),
+                )
                 print(
                     json.dumps(
                         dict(
@@ -114,6 +115,7 @@ def execute(args, cfg, version, chapters, exp, name, client, store, model, llm, 
                             **result["answer"],
                             sources=result["references"],
                             failure=result["failure"],
+                            failure_stage=result["failure_stage"],
                         ),
                         ensure_ascii=False,
                     )
@@ -129,11 +131,8 @@ def execute(args, cfg, version, chapters, exp, name, client, store, model, llm, 
     meta = manifest(
         cfg,
         version,
-        experiment=exp,
         build=name,
         mode=cmd,
-        diagnostic=diagnostic,
-        extensions=ext,
         split=args.split,
         dataset=digest(questions),
         manual_review="pending",
@@ -145,9 +144,7 @@ def execute(args, cfg, version, chapters, exp, name, client, store, model, llm, 
         start = time.perf_counter()
         tokens, calls = llm.tokens, llm.calls
         try:
-            row = (
-                measure(client, name, model, q) if cmd == "benchmark" else score(app, q, llm, model)
-            )
+            row = score(app, q, llm, model)
         except Exception as exc:
             row = dict(failure=type(exc).__name__)
         row.update(

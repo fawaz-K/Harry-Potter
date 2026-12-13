@@ -1,190 +1,208 @@
 # Harry Potter Advanced RAG Assistant
 
-Python 3.12 CLI for a private, edition-specific seven-book corpus. See [verification and measured results](docs/results.md), [knowledge structures](docs/knowledge.md) and the [master specification](Harry_Potter_RAG_Implementation_Prompt.md).
+Ask a question about the seven Harry Potter novels, follow up in the same conversation, and check the book and chapter behind each answer. The assistant finds passages in a local index, sends the selected excerpts to Gemini or OpenAI, and checks the answer against the cited text.
 
-## This workspace
+[First-time setup](#first-time-setup) · [Run the assistant](#run-the-assistant) · [Use the chat](#use-the-chat) · [How the pipeline works](#how-the-pipeline-works) · [Troubleshooting](#troubleshooting)
 
-The combined PDF has already been prepared in `data/corpus`. The seven text files, manifest, models, databases and run outputs stay local and are excluded from Git. The local build uses the official Windows Qdrant 1.17.0 executable, with the private database under `.runtime/local`. Check progress without starting another writer.
+## First-time setup
 
-```powershell
-.\.venv\Scripts\hp.exe status --experiment A
-.\.venv\Scripts\hp.exe validate
-```
+Run the commands from the cloned repository root. You need Python 3.12, [uv](https://docs.astral.sh/uv/getting-started/installation/), [Docker](https://docs.docker.com/get-started/get-docker/) or a native Qdrant 1.17.0 server, and your own copy of the source books. The CPU setup targets Windows x64, Apple silicon Macs and Linux. The corpus, credentials, indexes and downloaded model weights are kept outside Git. [PyTorch 2.8 platform builds](https://pypi.org/project/torch/2.8.0/#files).
 
-After completion use `hp inspect --experiment A`. If the computer was restarted, run `.\scripts\start-local.ps1` and repeat the ingestion command to resume. The script requires the verified native binary in this workspace. A new Docker volume will not contain the native server's indexes. Keep the server, corpus, cache and SQLite files together when backing up.
+### 1. Install the application
 
-### GPU indexing in this workspace
+Windows PowerShell
 
-The local A/B queue uses `.venv-gpu` with PyTorch 2.8.0+cu128 and `cuda:0`. To resume **only after the previous queue has stopped**, start the same Qdrant server and run the following from the project root.
+~~~powershell
+uv venv --python 3.12 .venv
+. .\.venv\Scripts\Activate.ps1
+uv pip install -c requirements.lock -e ".[models]"
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+~~~
 
-```powershell
-.\scripts\finish-local.ps1 -Device cuda:0
-```
+macOS or Linux (Bash or Zsh)
 
-This runs ingestion, verification and development benchmarks for A then B without Gemini. The original CPU environment remains available with `-Device cpu`. Both use the same model revision, FP32, batch size 8, cache, chapter checkpoints and Qdrant collection IDs. Never run both writers at once. The device setting is local to the queue. The separate chat and preview commands keep their existing settings.
+~~~bash
+uv venv --python 3.12 .venv
+source .venv/bin/activate
+uv pip install -c requirements.lock -e ".[models]"
+test -f .env || cp .env.example .env
+~~~
 
-To reproduce the GPU environment on this Windows machine, use these commands only when setting up a new environment.
+If you already installed the project, activate its virtual environment and run `uv pip install --no-deps -e .` to register the `hp-rag` command. Repeat inside your GPU environment if you use it.
 
-```powershell
-uv venv --python .venv/Scripts/python.exe .venv-gpu
+### 2. Configure the API provider
+
+Open `.env` and choose one of the following configurations. Keep your real key in this private file. During chat, the selected provider receives questions, relevant conversation context and retrieved book excerpts. Embeddings, reranking and the index run locally with either provider.
+
+**Gemini Developer API**
+
+~~~dotenv
+LLM_PROVIDER=gemini
+GEMINI_API_KEY=your_gemini_api_key
+GEMINI_ENABLED=true
+~~~
+
+Gemini uses `GEMINI_LITE` for analysis and `GEMINI_FLASH` for answers and verification. Use a billing-disabled Google project for free-tier use. Keep `GEMINI_QUOTA_PROJECT` stable when rotating keys in the same project. [Get a Gemini API key](https://ai.google.dev/gemini-api/docs/api-key).
+
+**OpenAI API**
+
+~~~dotenv
+LLM_PROVIDER=openai
+OPENAI_API_KEY=your_openai_api_key
+OPENAI_MODEL=gpt-4.1-mini
+~~~
+
+OpenAI uses `OPENAI_MODEL` for analysis, answers and verification. Choose a Responses API model with Structured Outputs support if you change it. OpenAI API billing is separate from a ChatGPT subscription. Keep `OPENAI_QUOTA_PROJECT` stable when rotating keys in the same project. [Create an OpenAI API key](https://platform.openai.com/api-keys) · [OpenAI API quickstart](https://developers.openai.com/api/docs/quickstart) · [API billing](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform).
+
+The default local limit per provider and project is 5 requests per minute and 100 per UTC day. Adjust `RPM` and `DAILY_LIMIT` for your project. Shell environment variables take precedence over `.env`. Restart chat after changing providers. The existing index works with either one.
+
+### 3. Prepare the books
+
+Place the supported omnibus PDF that you have rights to use at `data/corpus/harrypotter.pdf`. The PDF reader verifies the edition by checksum and writes seven text files and a manifest to `data/corpus`.
+
+~~~sh
+hp-rag prepare data/corpus/harrypotter.pdf
+hp-rag validate
+~~~
+
+If you already have a prepared corpus, copy its `manifest.json` and the files it references into `data/corpus` and run `hp-rag validate`.
+
+For other editions, prepare seven UTF-8 text files with a `## Chapter Title` heading before each chapter. Create `data/corpus/manifest.json` with a `books` array of seven entries ordered by `book_id` from 1 to 7. For each entry, include `book_id`, `title`, `edition`, `path` relative to the manifest, `sha256` of the original file bytes, and `chapters`, a list of the heading titles in order. Run `hp-rag validate` to check the hashes and chapter order. The supplied evaluation data is tied to the supported omnibus edition's text and offsets.
+
+### 4. Start Qdrant and build the index
+
+Run this once with Docker running. The named volume preserves your index across restarts.
+
+~~~sh
+docker run -d --name hp-rag-qdrant -p 127.0.0.1:6333:6333 -v hp-rag-qdrant-data:/qdrant/storage -e QDRANT__TELEMETRY_DISABLED=true qdrant/qdrant:v1.17.0
+~~~
+
+If you already run Qdrant 1.17.0, set `QDRANT_URL` in `.env` to its HTTP address. On Windows, you can also put `qdrant.exe` from the [Qdrant 1.17.0 release](https://github.com/qdrant/qdrant/releases/tag/v1.17.0) in `.runtime/server/` and run `.\scripts\start-local.ps1`. [Qdrant local setup](https://qdrant.tech/documentation/quickstart/).
+
+With Qdrant ready, run the local indexing and verification commands. The first run downloads pinned BGE model files from Hugging Face. Keep `DEVICE=cpu` for the default setup.
+
+~~~sh
+hp-rag ingest
+hp-rag inspect
+~~~
+
+Run one indexing process at a time. Use `hp-rag status` to check progress from another terminal. If indexing is interrupted, rerun `hp-rag ingest` to resume. When restoring an existing index, keep its Qdrant data, `data/parents.sqlite` and the matching corpus together.
+
+## Run the assistant
+
+Open a terminal in the project root and activate the virtual environment in that terminal. On Windows PowerShell, run `. .\.venv\Scripts\Activate.ps1`. On macOS or Linux, run `source .venv/bin/activate`. Make sure Qdrant is running. If you stopped the Docker container, restart it with `docker start hp-rag-qdrant`.
+
+~~~sh
+hp-rag chat
+~~~
+
+From Windows PowerShell, you can also run `.\.venv\Scripts\hp-rag.exe chat` directly from the project root.
+
+### Run on an NVIDIA GPU on Windows
+
+With a CUDA 12.8-compatible NVIDIA driver installed, create the GPU environment in PowerShell after configuring your provider, preparing the books and starting Qdrant. Install the same project into it using the CUDA build of PyTorch. [PyTorch 2.8 installation options](https://pytorch.org/get-started/previous-versions/#v280).
+
+~~~powershell
+uv venv --python 3.12 .venv-gpu
 uv pip install --python .venv-gpu/Scripts/python.exe "torch==2.8.0+cu128" --index-url https://download.pytorch.org/whl/cu128 --no-deps
-uv pip install --python .venv-gpu/Scripts/python.exe -c requirements.lock -e ".[models,eval,test]" "torch==2.8.0+cu128"
+uv pip install --python .venv-gpu/Scripts/python.exe -c requirements.lock -e ".[models]" "torch==2.8.0+cu128"
 uv pip check --python .venv-gpu/Scripts/python.exe
-```
+~~~
 
-With pinned weights on disk and cached first-chapter vectors, `.\.venv-gpu\Scripts\python.exe scripts/check-cuda.py` compares a fresh batch to the cache and times three warm encoding calls. The benchmark uses a temporary directory and does not update the index. For the original handoff at book 3, chapter 14, the CPU had committed 1,430 children across 49 sections. The eight-passage test reserved 2,422 MiB at peak and took a median 0.80 seconds per warm batch on the RTX 4050. These figures exclude Qdrant uploads and disk writes.
+Cache both BGE models once before using the offline GPU launcher. If you still need to build the index, set `$env:DEVICE = 'cuda:0'` and run `.\.venv-gpu\Scripts\hp-rag.exe ingest` followed by `.\.venv-gpu\Scripts\hp-rag.exe inspect`.
 
-## Fresh installation
+~~~powershell
+.\.venv-gpu\Scripts\python.exe -c "from hp_rag.config import Settings; from hp_rag.models import weights; cfg = Settings(); weights(cfg); weights(cfg, rerank=True)"
+.\scripts\chat-gpu.ps1
+~~~
 
-```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-uv pip install -e ".[models,eval,test]"
-Copy-Item .env.example .env
-docker compose up -d
-hp --help
-```
+The launcher prints the GPU model it uses. CPU and GPU chat both use the published index.
 
-Alternatively use `python -m pip install -e ".[models,eval,test]"`. The Windows CPU environment used for verification is recorded in `requirements.lock`. Use `-c requirements.lock` on that platform for exact constraints. The base package and test extra suffice for offline tests without model weights. Both local models use full precision. On a fresh machine the models download at their pinned revisions on first use. This workspace also recognizes `.runtime/models/<repository basename>/<commit>`. Set `HF_HUB_OFFLINE=1` after download to enforce local loading.
+## Use the chat
 
-Qdrant HTTP and gRPC bind to loopback ports 6333 and 6334. The Compose volume is persistent. Do not expose these unauthenticated ports. The two model weight files total about 4.54 GB. The supplied edition has 6,640 recursive children. Their estimated raw ColBERT storage is 9.19 GB for A, before index overhead, staging builds and the binary embedding cache. Reserve space for all four collections, sentence vectors and longer contextual inputs. Check disk before each full build. On this machine the 6 GB GPU cannot be assumed to hold both FP32 models and activations. CPU was tested. CUDA requires a compatible PyTorch installation and its own memory and latency test.
+Try asking these questions in order.
 
-## Corpus and offsets
+1. **“In book 3, who teaches Harry the Patronus Charm?”** Naming a book limits the search to that book.
+2. **“Why does Harry ask him for help?”** The assistant uses the conversation to resolve “him” and searches the books for evidence.
+3. **“How does Harry use the charm later in the series?”** This invites an answer that draws on several books.
 
-```powershell
-hp prepare .\harrypotter.pdf
-hp validate
-```
+The terminal prints each reply as JSON. Read `answer` for the response. Match the IDs in `citations` to entries in `sources` to find the book, chapter and exact character range in the cleaned chapter text. If `insufficient_evidence` is true, try narrowing the question or naming a scene. If `failure` is populated, `failure_stage` identifies where processing stopped.
 
-`omnibus.py` is a private preprocessing adapter guarded by the supplied edition's SHA-256. The PDF stays unchanged. Book and chapter bookmarks define half-open page intervals. The parser skips covers, front matter, chapter headings and copyright leaves. It joins wrapped lines in a paragraph, preserves printed hyphens, uses left-margin continuation at page breaks and restores detached opening letters. Two notice openings have no drop cap. The epilogue has a title-only leaf and is stored as section 37 of book 7 under its actual label. The numbered chapter counts are 17, 18, 22, 37, 38, 30 and 36. Inspect typography-sensitive passages against the PDF before using them as gold evidence. No OCR or global punctuation rewrite is applied.
+Type `/quit` to exit. To continue a conversation across sessions, give it a name when you start it and use that same name when you return.
 
-For another authorized UTF-8 TXT or EPUB edition, put a manifest in `ROOT/corpus/manifest.json` and the files beside it. The `books` array must contain IDs 1 through 7 in order. Each entry includes `book_id`, `title`, `edition`, relative `path`, `sha256` and the exact ordered `chapters` title list. Optional `heading` is a multiline regular expression with title in capture group 1, default `^## (.+)$`. Only explicitly confirmed full lines in `remove_lines` are dropped. EPUB reads the OPF spine in sequence. The adapter fails closed on unrecognized headings, missing sections or digest changes. Input normalization uses LF, NFC and trimming of outer chapter whitespace. All offsets count Unicode code points in each cleaned chapter, start inclusive and end exclusive. A changed edition needs a new evaluation set.
+~~~sh
+hp-rag chat --thread patronus
+~~~
 
-## LLM access
+To ask a single question and exit automatically, run this from an activated virtual environment.
 
-Live calls default to disabled. Use a Gemini Developer API project with billing disabled. Set `GEMINI_API_KEY` privately and set `GEMINI_ENABLED=true` only when ready. The SDK can check model availability and generation capability for your key. It cannot certify a project's billing tier. No alternate provider, paid fallback or web tool is configured.
+~~~sh
+hp-rag query "In book 3, who teaches Harry the Patronus Charm?"
+~~~
 
-[Google's pricing page](https://ai.google.dev/gemini-api/docs/pricing) lists `gemini-3.5-flash` and `gemini-3.1-flash-lite` with free-tier text service. Availability and quotas vary. Google's free tier may use submitted content to improve products. Confirm permission to send selected source passages, queries and history before enabling. This includes [token counting](https://ai.google.dev/gemini-api/docs/tokens). No full text is needed by external services for A or B indexing or the local benchmark.
+From Windows PowerShell, this command works directly from the project root without activation.
 
-Flash-Lite handles structured analysis, enrichment, conversation compression, graph extraction and initial assessment. Flash handles answers, support verification, RAPTOR summaries and evaluation. The official `google-genai` client uses `https://generativelanguage.googleapis.com`. Persistent SQLite caching keys include model, prompt, response schema, input and limits. Requests share a rolling minute throttle and a conservative UTC daily cap across local processes. Transient timeouts, rate limits and selected 5xx responses retry at most three times with exponential backoff and jitter. Daily exhaustion stops the operation. Resume with the same command after quota returns. At 100 requests/day thousands of enrichment requests will require many days. These defaults are local safety limits, not promised API quotas.
+~~~powershell
+.\.venv\Scripts\hp-rag.exe query "In book 3, who teaches Harry the Patronus Charm?"
+~~~
 
-## Commands
+## How the pipeline works
 
-```powershell
-hp ingest --experiment A
-hp ingest --experiment B
-hp ingest --experiment C
-hp ingest --experiment D
-hp ingest --experiment all
-hp status --experiment B
-hp inspect --experiment D
-hp query --experiment A --thread research "In book 2, what woke Vernon?"
-hp chat --experiment A --thread research
-hp new
-hp reset research
-hp raptor --experiment A
-hp graph --experiment A
-hp query --experiment A --extensions both "How does Harry's sense of belonging change?"
-hp benchmark evaluation/edition.json --experiment A --split dev
-hp evaluate evaluation/edition.json --experiment all --split dev
-hp evaluate evaluation/edition.json --experiment A --diagnostic no-rerank
-hp evaluate evaluation/edition.json --experiment A --extensions graph
-```
+### System architecture
 
-Choose an individual ingest or `all`. Each chapter commits progress only after acknowledged upserts. An interrupted chapter can be replayed using cached descriptions and vectors. Do not launch two writers for the same build. The canonical names are Qdrant aliases pointing to independently versioned physical collections. Publication swaps one alias atomically only after source, count, dimensionality and parent checks. Old builds remain for rollback. `status` counts completed chapters, while `inspect` requires a published collection. Each query explicitly selects an experiment. `new` prints a new thread ID. `reset` deletes that thread's checkpoints. The separate LLM cache persists. Use `/quit` to end chat.
+The assistant builds a local index of the seven novels during setup. Each time you ask a question, it searches that same index and checks the answer against the passages it found.
 
-## Architecture and module contracts
+![RAG pipeline showing how the assistant indexes the seven books, retrieves relevant passages and verifies each answer.](Pipeline.png)
 
-```mermaid
-flowchart TD
-  PDF[Authorized PDF] --> TXT[Seven TXT files]
-  TXT --> C[Verified chapters]
-  EPUB[Authorized EPUB or TXT] --> C
-  C --> Split[Recursive or semantic parents and children]
-  Split --> P[(SQLite original parents)]
-  Split --> E[Optional child description]
-  E --> M[Local BGE-M3]
-  M --> Q[(Qdrant A B C D)]
-  U[Question and checkpoint history] --> A[Structured analysis and routing]
-  A -->|No retrieval| F[Finish]
-  A -->|In domain| R[Dense + sparse + exhaustive MaxSim]
-  Q --> R
-  R --> H[Per-query native RRF]
-  H --> X[Per-query cross-encoder]
-  K[Optional RAPTOR or graph leaf IDs] --> X
-  X --> B[Merge, balance and budget original spans]
-  P --> B
-  B --> V[Assess evidence]
-  V --> G[Generate and verify citations]
-  V -->|Bounded correction| R
-  G -->|Unsupported| R
-  G --> F
-  F --> T[(LangGraph thread checkpoints)]
-```
+### Preparing the books
 
-| Module | Input and output |
+The assistant links each short excerpt (the **child**) to a longer passage (the **parent**). That lets it find a specific line of dialogue and read the surrounding scene to identify the speaker.
+
+| Stage | What happens |
 |---|---|
-| `config` | Environment and .env to validated settings, collection names and fingerprints. |
-| `ingest`, `omnibus` | Edition files and manifest to version and ordered chapter records. |
-| `chunking` | One chapter to parent records and children with deterministic scoped UUIDs, exact offsets and separate descriptions. |
-| `models` | Local text batches to validated dense, learned sparse and token vectors. Query-passage pairs to sigmoid cross-encoder scores. |
-| `storage` | Parents to SQLite, children to named Qdrant vectors, verified staging build to alias. |
-| `gemini` | Model-specific counts and typed JSON responses with persistent throttling, cache and offline gate. |
-| `query` | Original question and relevant history to validated direct, rewrite, decompose or clarify action and explicit metadata filters. |
-| `retrieval` | At most four independent searches to deduplicated candidates, then per-subquery top-five anchors with scores and rank provenance. |
-| `context` | SQLite parents and anchors to merged, budgeted source spans and stable evidence IDs. |
-| `generation` | Question and original evidence to structured answer, support assessment and source-owned citations. |
-| `knowledge` | Indexed originals to optional summary hierarchy or typed graph and back to scoped child IDs. |
-| `orchestration`, `conversation` | Bounded LangGraph transitions and durable SQLite checkpoints grouped by thread, schema and corpus build. |
-| `evaluation`, `runtime`, `cli` | Frozen questions to per-run manifests, per-question JSONL and aggregate JSON. CLI commands wire those modules. |
+| [Load the text](src/hp_rag/ingest.py) | The [PDF reader](src/hp_rag/omnibus.py) checks the edition, follows the bookmarks and separates the novels into 198 numbered chapters and an epilogue. The loader validates file hashes and chapter order. |
+| [Split each chapter](src/hp_rag/chunking.py) | BGE-M3 compares adjacent sentences to find changes in meaning. Parents hold up to 1,500 tokens with 150 tokens of overlap. Children hold up to 400 tokens with 60 tokens of overlap. Every passage stays inside its chapter and retains its original offsets. |
+| [Encode the children](src/hp_rag/models.py) | Local BGE-M3 creates a dense vector for meaning, sparse weights for important terms and token vectors for detailed phrase matching. |
+| [Publish the index](src/hp_rag/storage.py) | Qdrant stores the child vectors and source references. SQLite stores the parents and chapter checkpoints. The app verifies source coverage and parent links before publishing the index as `hp_semantic`. |
 
-## Controlled experiments
+With the supported omnibus and default settings, the index covers **7 books, 199 sections, 1,692 parent passages and 7,530 searchable children**. Indexing runs locally and can resume from the last completed chapter.
 
-| ID | Published name | Boundaries | Embedding and reranking input |
-|---|---|---|---|
-| A | hp_recursive | Recursive | Original child |
-| B | hp_semantic | Semantic | Original child |
-| C | hp_semantic_contextual | Identical to B | Description plus original child |
-| D | hp_recursive_contextual | Identical to A | Description plus original child |
+### Answering a question
 
-A and D prefer paragraph, sentence and word boundaries in that order, then fall back to token offsets. B and C use adjacent sentence cosine from normalized BGE-M3 dense embeddings. In the final 40% of a window choose the lowest similarity below 0.55, preferring the later break on ties. Otherwise use the token cap. Long sentences are divided before encoding and recombined with a normalized sum. Re-use this rule unchanged for both semantic variants. Windowing uses the pinned fast BGE tokenizer with offset mappings and rechecks sliced lengths. Tokenizing a long chapter for offsets does not send the full chapter into the encoder. The 1,024-token model limit is checked before encoding and reranking. Contextual comparisons measure enrichment at both retrieval and reranking.
+1. **Understand the request.** The [query analyzer](src/hp_rag/query.py) uses the configured model to resolve follow-ups, identify explicit book and chapter limits and split complex questions into up to four searches. It asks for clarification when the request is ambiguous.
+2. **Find relevant passages.** [Qdrant](src/hp_rag/retrieval.py) searches for meaning, important terms and close token matches using dense, sparse and ColBERT search together. Each contributes up to 50 hits. Reciprocal rank fusion combines their rankings into up to 30 candidates per search.
+3. **Rerank the matches.** Local BGE-Reranker-v2-M3 reads each question and candidate together, then selects up to five children per search.
+4. **Recover the surrounding scene.** The [context builder](src/hp_rag/context.py) loads the parents, merges overlapping passages and budgets the evidence and answer within 16,384 tokens. Gemini counts tokens via its API. The OpenAI adapter estimates text tokens locally with `tiktoken`, which downloads its vocabulary on first use.
+5. **Answer and verify.** The [generator](src/hp_rag/generation.py) drafts a response using the selected evidence and configured model. The app validates the citation IDs and checks whether the cited passages support the claims. [LangGraph](src/hp_rag/orchestration.py) can request a focused follow-up search if evidence is missing. If support remains insufficient, the assistant says so.
 
-Each Qdrant point has a 1,024-dimensional cosine dense vector with HNSW m=16 and ef_construct=100, learned sparse weights without IDF, and on-disk 1,024-dimensional cosine MaxSim multivectors with m=0 and payload_m=0. The three parallel prefetch specifications share a filter. Dense ef=100, sparse dot product and exhaustive exact MaxSim each return up to 50. Native [zero-based RRF](https://qdrant.tech/documentation/search/hybrid-queries/#reciprocal-rank-fusion-rrf) uses k=61, equivalent to one-based 60 plus rank. Keep 30 per subquery. Retain every subquery association for duplicate children. Score query-specific pairs with `FlagReranker`, keep five per subquery and recover parents afterward. Scores are not calibrated probabilities. No dense candidate gate, IDF, quantization, rerank blending or threshold is applied.
+By default, LangGraph allows up to three rounds of retrieval per question. Revising a draft and refining a search share a budget of two retries.
 
-Merge intersecting source intervals while retaining anchor provenance. Try full parents, then neighboring sentences, then exact child spans in within-query rank order across subqueries. Count the complete serialized prompt and reserve output. Missing coverage triggers correction or abstention. Citation IDs and metadata are verified against original intervals. A separate model check assesses support. Neither step proves entailment. Broad chapter questions do not guarantee exhaustive coverage. [Optional extensions](docs/knowledge.md) never replace core retrieval.
+[Conversation memory](src/hp_rag/conversation.py) keeps each thread separate in SQLite. When a long conversation exceeds its history budget, the assistant summarizes older turns and keeps the four most recent ones. Conversation history helps interpret questions. The retrieved book passages supply the evidence.
 
-## Settings reference
+### Example question
 
-Every `Settings` field can be set in uppercase. All settings except the key enter the run manifest. Hold settings fixed across A through D.
+> **Question** — In book 3, who teaches Harry the Patronus Charm?
+>
+> **Illustrative answer** — Remus Lupin teaches Harry the Patronus Charm.
+>
+> **Source** — *Harry Potter and the Prisoner of Azkaban*, Chapter 12, “The Patronus”.
 
-| Variables | Defaults and meaning |
+“Book 3” limits the search to one novel. A short excerpt can locate the charm lesson. The surrounding passage identifies the teacher, giving the assistant evidence to check the name before citing the chapter.
+
+## Troubleshooting
+
+| Symptom | What to do |
 |---|---|
-| ROOT, QDRANT_URL, TIMEOUT | data, loopback port 6333, 60 seconds per external request |
-| GEMINI_ENABLED, GEMINI_API_KEY, GEMINI_FLASH, GEMINI_LITE | Disabled, unset, Flash and Flash-Lite IDs above |
-| RPM, DAILY_LIMIT | 5 and 100 shared requests including token counts and model checks |
-| EMBED_MODEL, RERANK_MODEL, EMBED_REVISION, RERANK_REVISION | BAAI/bge-m3 and BAAI/bge-reranker-v2-m3 with full revision hashes in .env.example |
-| DEVICE, BATCH, MAX_LENGTH, SEED | cpu, 8, 1024, 42 |
-| PARENT, PARENT_OVERLAP, CHILD, CHILD_OVERLAP | 1500, 150, 400, 60 tokens |
-| MIN_FRACTION, SIMILARITY, CONCURRENCY | 0.6, 0.55 and four concurrent retrieval queries |
-| CONTEXT_WINDOW, OUTPUT_TOKENS | 16384 and 1024 Gemini tokens |
-| RETRIES, HOPS, TOOL_CALLS, SECONDS, TOKEN_LIMIT | Two corrective retries, three retrieval rounds, 40 tool-budget units, 300 seconds and 64000 reserved tokens per turn. Deadlines are checked between calls and nodes. A running local inference cannot be preempted. |
-| RECENT_TURNS, HISTORY_LIMIT | Keep four recent turns, summarize older history above 2048 tokens. Never cite history. |
-| CLUSTER_SIZE, DEPTH, GRAPH_DEPTH | Eight leaves per cluster, four hierarchy levels and two graph hops |
+| PowerShell says `hp-rag` is unrecognized | Activate the virtual environment in this PowerShell window with `. .\.venv\Scripts\Activate.ps1`, or use `.\.venv\Scripts\hp-rag.exe` directly. If that file is missing, reinstall the project in the virtual environment as described in step 1. |
+| Qdrant is unreachable | Start your container or native server and check `QDRANT_URL` in `.env`. If startup reports a port conflict, check what is listening on port 6333. |
+| Native Qdrant fails to create a collection with Windows error 3 | Try the Docker setup or use a shorter checkout path for the native server's data directory. |
+| The index is missing or incomplete | Run `hp-rag status` to check chapter progress. With Qdrant running, use `hp-rag inspect` to verify the published passages against the corpus. |
+| Replies take a long time | Keep chat open so the models stay loaded. The terminal shows time spent on retrieval, reranking, API requests and rate-limit waits. CUDA can accelerate the local models. |
+| The API returns HTTP 401, 403 or a quota error | Check the selected provider's key, model access and account quota. Check the local `RPM` and `DAILY_LIMIT` settings if the account has quota available. |
 
-## Verification and evaluation
+## Future work
 
-```powershell
-python -m pytest -q
-$env:HP_TEST_SERVER="http://127.0.0.1:16333"
-$env:HP_REAL_MODELS="1"
-$env:HF_HUB_OFFLINE="1"
-$env:RAGAS_DO_NOT_TRACK="true"
-python -m pytest -q
-ruff check src tests
-```
+Two additions are planned when API capacity and processing time allow.
 
-Use an isolated 1.17.0 server for tests. They write `hp_test_*` collections. For a standalone fixture benchmark use a separate `ROOT`, a separate Qdrant instance and `hp fixture` followed by `hp ingest --experiment A` and `hp benchmark evaluation/synthetic.json --experiment A`. Never publish fixture aliases into a real collection database.
-
-`evaluation/edition.json` contains development and held-out questions bound to the current fingerprint. Review the candidate spans manually before using results as research ground truth. Tune only on dev. A hit covers at least half a gold interval in the same source. Each distinct interval is credited once, each ranked row gains at most one binary credit. Interleave subqueries by rank and deterministic query ID. Measure recall, precision with fixed K denominator, reciprocal rank and nDCG at 30 and 5. Span citation metrics approximate support and coverage. RAGAS 0.4.3 uses Flash and local BGE for faithfulness, answer relevance and correctness. Review judge outputs manually. Diagnostics `raw`, `dense`, `sparse`, `colbert` and `no-rerank` and optional extensions must be reported separately. Benchmark uses raw questions and declared scopes without a cloud call. It includes independent branch timings and fused search.
-
-Private `ROOT/runs` reports include package versions, settings, source digest, corpus fingerprint, split, timings, client RSS, free disk, actual SDK token counts and failures. Local-only cost is zero. API cost is unknown when billing cannot be verified. Run outputs, caches, checkpoint databases and local server logs are sensitive. Do not commit or publish them.
+- **GraphRAG** will link characters, places and events to help answer questions that depend on relationships across chapters. Each link will point back to supporting text.
+- **RAPTOR** will organize related passages into a hierarchy of summaries to help trace themes and character development across the series. The assistant will follow those summaries back to the original passages for citations.

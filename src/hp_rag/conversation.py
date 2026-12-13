@@ -4,10 +4,15 @@ import json
 import sqlite3
 
 from langgraph.checkpoint.sqlite import SqliteSaver
-
-from .knowledge import Summary
+from pydantic import BaseModel, Field
 
 SCHEMA = 1
+
+
+class Summary(BaseModel):
+    """Compact older turns for reference resolution, never for evidence."""
+
+    summary: str = Field(min_length=1, max_length=1800)
 
 
 def saver(cfg):

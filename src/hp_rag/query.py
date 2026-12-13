@@ -37,16 +37,21 @@ class Analysis(Strict):
     clarification_question: str | None = None
 
 
-class ExtendedAnalysis(Analysis):
-    sources: list[Literal["raptor", "graph"]] = []
-
-
 ANALYZE = """Classify questions about the seven Harry Potter novels. Return analysis only. Preserve wording for direct, resolve references from history for rewrite. Decompose independent comparisons into at most four queries. Preserve explicit book and chapter scope (including canonical titles) independently per query. Never infer hard filters from events. Use global if unscoped. No retrieval queries for clarification, greeting or other domains. Never answer, expand or invent facts.
 Examples: 'Hello' -> conversational, direct, []. 'Who found it?' without context -> clarify. 'In book 2 chapter 5 who spoke?' -> direct, filtered, book_ids [2], chapter_numbers [5]. 'Compare books 1 and 3' -> decompose with distinct filters. With prior topic Mira, 'Where did she go?' -> rewrite 'Where did Mira go?'."""
 
 
 def norm(s):
     return re.sub(r"\W+", " ", s.casefold()).strip()
+
+
+def spans_series(text):
+    return bool(
+        re.search(
+            r"\b(?:throughout|across|over|in all) (?:the |all )?(?:seven|7) (?:books|novels|volumes)\b",
+            norm(text),
+        )
+    )
 
 
 def explicit(text, chapters):
@@ -105,10 +110,13 @@ def validate(a, text, chapters, history):
         raise ValueError("Missing or duplicate query")
     if a.action == "decompose" and len(qs) < 2:
         raise ValueError("Decomposition must have independent parts")
+    if a.action == "direct" and len(qs) == 1:
+        # A direct search always uses the user's exact wording. Discard model
+        # paraphrases while still checking every proposed route and filter.
+        a.standalone_query = text
+        qs[0].query = text
     if a.action != "decompose" and (len(qs) != 1 or qs[0].query != a.standalone_query):
         raise ValueError("Unexpected transformation")
-    if a.action == "direct" and a.standalone_query != text:
-        raise ValueError("Direct question changed")
     books, nums = explicit(text, chapters)
     available = {(c.book_id, c.chapter_number) for c in chapters}
     for q in qs:
@@ -136,21 +144,39 @@ def validate(a, text, chapters, history):
         n for q in qs for n in q.filters.chapter_numbers
     }:
         raise ValueError("Incomplete scope")
+    # One global top five cannot cover seven books. Partition only an explicit
+    # series-wide scope, retaining the exact wording and the four-query bound.
+    book_ids = sorted({b for b, _ in available})
+    if (
+        spans_series(text)
+        and len(book_ids) == 7
+        and not books
+        and not nums
+        and len(qs) == 1
+        and not qs[0].filters.chapter_numbers
+        and (not qs[0].filters.book_ids or set(qs[0].filters.book_ids) == set(book_ids))
+    ):
+        a.action = "decompose"
+        a.retrieval_queries = [
+            Query(
+                query_id=f"series-{i // 2 + 1}",
+                query=a.standalone_query,
+                route="filtered",
+                filters=Scope(book_ids=book_ids[i : i + 2]),
+            )
+            for i in range(0, len(book_ids), 2)
+        ]
     return a
 
 
-def analyze(llm, text, history, chapters, extensions=None):
+def analyze(llm, text, history, chapters):
     data = dict(question=text, history=history, books={c.book_id: c.book_title for c in chapters})
-    instruction = ANALYZE
-    if extensions:
-        instruction += " Additionally select sources only when useful: raptor for thematic or cross-book analysis, graph for relational or dependent questions. Always retain core search."
-        data["enabled_sources"] = ["graph", "raptor"] if extensions == "both" else [extensions]
     if "chapter" in text.lower():
         data["chapters"] = {c.source_id: c.chapter_title for c in chapters}
     for attempt in range(2):
         try:
             return validate(
-                llm.ask(instruction, data, ExtendedAnalysis if extensions else Analysis),
+                llm.ask(ANALYZE, data, Analysis),
                 text,
                 chapters,
                 history,

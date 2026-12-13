@@ -1,10 +1,11 @@
+from sample_books import fixture
 from test_chunks import Fake
 
 from hp_rag.chunking import hierarchy
 from hp_rag.config import Settings
 from hp_rag.context import optimize
 from hp_rag.generation import Answer, citations
-from hp_rag.ingest import fixture, load
+from hp_rag.ingest import load
 
 
 def test_context(tmp_path):
@@ -12,7 +13,7 @@ def test_context(tmp_path):
     ch = chapters[0]
     ch.text = ("Alpha. Beta. Gamma. " * 50).strip()
     cfg = Settings(parent=40, parent_overlap=10, child=10, child_overlap=2, output_tokens=10)
-    rows = list(hierarchy(ch, v, "D", Fake(), cfg, Fake()))
+    rows = list(hierarchy(ch, v, Fake(), cfg))
 
     class Store:
         def parent(self, pid):

@@ -8,52 +8,36 @@ from pathlib import Path
 
 from qdrant_client import QdrantClient
 
-from .config import COLLECTIONS, Settings
+from .config import COLLECTION, Settings
 from .gemini import Gemini
-from .ingest import fixture, load
+from .ingest import load
 from .models import BGE, CrossEncoder
+from .openai_provider import OpenAIModel
 from .storage import Store, build_id, ingest, inspect
 
 
-def main():
-    parser = argparse.ArgumentParser(prog="hp")
+def build_parser():
+    parser = argparse.ArgumentParser(prog="hp-rag")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("prepare").add_argument("pdf", type=Path)
-    sub.add_parser("fixture")
     sub.add_parser("validate")
     sub.add_parser("reset").add_argument("thread")
     sub.add_parser("new")
-    for name in (
-        "ingest",
-        "inspect",
-        "status",
-        "query",
-        "chat",
-        "evaluate",
-        "benchmark",
-        "raptor",
-        "graph",
-    ):
+    for name in ("ingest", "inspect", "status"):
+        sub.add_parser(name)
+    for name in ("query", "chat"):
         cmd = sub.add_parser(name)
-        cmd.add_argument(
-            "--experiment",
-            required=True,
-            choices=list(COLLECTIONS)
-            + (["all"] if name in ("ingest", "evaluate", "benchmark") else []),
-        )
         if name == "query":
             cmd.add_argument("question")
-        if name in ("query", "chat"):
-            cmd.add_argument("--thread", default=str(uuid.uuid4()))
-        if name in ("evaluate", "benchmark"):
-            cmd.add_argument("questions", type=Path)
-            cmd.add_argument("--split", choices=["dev", "test"], default="dev")
-            if name == "evaluate":
-                cmd.add_argument(
-                    "--diagnostic", choices=["raw", "dense", "sparse", "colbert", "no-rerank"]
-                )
-        if name in ("query", "chat", "evaluate"):
-            cmd.add_argument("--extensions", choices=["raptor", "graph", "both"])
+        cmd.add_argument("--thread", default=str(uuid.uuid4()))
+    evaluate = sub.add_parser("evaluate")
+    evaluate.add_argument("questions", type=Path)
+    evaluate.add_argument("--split", choices=["dev", "test"], default="dev")
+    return parser
+
+
+def main():
+    parser = build_parser()
     args = parser.parse_args()
     cfg = Settings()
     logging.basicConfig(format="%(message)s", level=logging.WARNING)
@@ -69,16 +53,15 @@ def main():
 
         reset(cfg, args.thread)
         return
-    if cmd == "fixture":
-        if (folder / "manifest.json").exists():
-            parser.error("Use a separate empty ROOT")
-        fixture(folder)
     if cmd == "prepare":
         from .omnibus import split
 
         split(args.pdf, folder)
-    version, chapters = load(folder / "manifest.json")
-    if cmd in ("prepare", "validate", "fixture"):
+    manifest_path = folder / "manifest.json"
+    if not manifest_path.is_file():
+        parser.error(f"Missing {manifest_path}. See Prepare the books in README.md.")
+    version, chapters = load(manifest_path)
+    if cmd in ("prepare", "validate"):
         print(
             json.dumps(
                 dict(
@@ -89,10 +72,10 @@ def main():
             )
         )
         return
+    name = build_id(cfg, version)
     if cmd == "status":
         import sqlite3
 
-        name = build_id(cfg, version, args.experiment)
         with sqlite3.connect(cfg.root / "parents.sqlite") as db:
             rows = (
                 db.execute("SELECT stats FROM progress WHERE build=?", (name,)).fetchall()
@@ -113,31 +96,37 @@ def main():
     client = QdrantClient(url=cfg.qdrant_url, timeout=cfg.timeout)
     if client.info().version != "1.17.0":
         raise RuntimeError("Expected Qdrant 1.17.0")
-    store, model, llm, ranker = Store(cfg.root), BGE(cfg), Gemini(cfg), CrossEncoder(cfg)
-    for exp in COLLECTIONS if args.experiment == "all" else [args.experiment]:
-        name = build_id(cfg, version, exp)
+    store = Store(cfg.root)
+    if cmd == "ingest":
         from .evaluation import manifest
 
         run = cfg.root / "runs" / str(uuid.uuid4())
         run.mkdir(parents=True)
-        meta = manifest(cfg, version, experiment=exp, build=name, mode=cmd)
+        meta = manifest(cfg, version, build=name, mode=cmd)
         (run / "manifest.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
-        if cmd == "ingest":
-            report = ingest(client, store, model, llm, cfg, version, chapters, exp)
-            (run / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-            print(json.dumps(report))
-            continue
-        if not any(
-            a.alias_name == COLLECTIONS[exp] and a.collection_name == name
-            for a in client.get_aliases().aliases
-        ):
-            raise RuntimeError(f"Run ingest for {exp} with current corpus/config first")
-        if cmd == "inspect":
-            print(json.dumps(inspect(client, store, name, version)))
-            continue
-        from .runtime import execute
+        report = ingest(client, store, BGE(cfg), cfg, version, chapters)
+        (run / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        print(json.dumps(report))
+        return
+    if not any(
+        a.alias_name == COLLECTION and a.collection_name == name
+        for a in client.get_aliases().aliases
+    ):
+        raise RuntimeError("Run hp-rag ingest for the current corpus and settings first")
+    if cmd == "inspect":
+        print(json.dumps(inspect(client, store, name, version, chapters)))
+        return
+    from .runtime import execute
 
-        execute(args, cfg, version, chapters, exp, name, client, store, model, llm, ranker)
+    llm = OpenAIModel(cfg) if cfg.llm_provider == "openai" else Gemini(cfg)
+    try:
+        if cfg.llm_provider == "openai":
+            llm.connect()
+        execute(args, cfg, version, chapters, name, client, store, BGE(cfg), llm, CrossEncoder(cfg))
+    finally:
+        llm.db.close()
+        if llm.client is not None:
+            llm.client.close()
 
 
 if __name__ == "__main__":

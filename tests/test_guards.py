@@ -2,19 +2,20 @@ import asyncio
 import hashlib
 import json
 import os
+import time
 from types import SimpleNamespace
 from zipfile import ZipFile
 
 import pytest
+from sample_books import fixture
 from test_storage import Encoder
 from test_workflow import Mock, create
 
-from hp_rag.chunking import Description
 from hp_rag.config import Settings
 from hp_rag.evaluation import grade
 from hp_rag.gemini import Gemini, QuotaError
 from hp_rag.generation import Verdict
-from hp_rag.ingest import fixture, load
+from hp_rag.ingest import load
 from hp_rag.orchestration import Bridge
 
 
@@ -43,7 +44,8 @@ def test_epub(tmp_path):
 def test_transient_quota(tmp_path, monkeypatch):
     g = Gemini(Settings(root=tmp_path, rpm=50))
     sleeps = []
-    monkeypatch.setattr("hp_rag.gemini.time.sleep", sleeps.append)
+    # Patch the adapter clock only. Third-party background threads also use time.sleep.
+    monkeypatch.setattr("hp_rag.gemini.time", SimpleNamespace(time=time.time, sleep=sleeps.append))
 
     class Limited(Exception):
         code = 429
@@ -72,7 +74,7 @@ def test_sdk_disabled_and_cache(tmp_path, monkeypatch):
         def generate_content(self, **kwargs):
             calls.append(kwargs["model"])
             return SimpleNamespace(
-                text='{"description":"valid"}', usage_metadata=SimpleNamespace(total_token_count=10)
+                text='{"supported":true}', usage_metadata=SimpleNamespace(total_token_count=10)
             )
 
         def count_tokens(self, **kwargs):
@@ -84,7 +86,7 @@ def test_sdk_disabled_and_cache(tmp_path, monkeypatch):
     assert "synthetic-test-only" not in cfg.model_dump_json()
     g = Gemini(cfg)
     for _ in range(2):
-        assert g.ask("situate", {}, Description).description == "valid"
+        assert g.ask("verify", {}, Verdict).supported
         assert g.count("count me") == 5
     assert calls[-2:] == [cfg.gemini_lite, cfg.gemini_flash] and len(calls) == 4
 

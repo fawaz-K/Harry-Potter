@@ -1,4 +1,5 @@
-# One-shot local pipeline. Never start two writers for the same experiment.
+# One-shot local pipeline. Run only one writer at a time.
+[CmdletBinding()]
 param(
     [int]$WaitForIngest = 0,
     [ValidateSet('cpu','cuda:0')][string]$Device = 'cpu'
@@ -6,7 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 $venv = if ($Device -eq 'cuda:0') { '.venv-gpu' } else { '.venv' }
-$hp = (Resolve-Path "$venv/Scripts/hp.exe").Path
+$cli = (Resolve-Path "$venv/Scripts/hp-rag.exe").Path
 $env:DEVICE = $Device
 $env:GEMINI_ENABLED = 'false'
 $env:HF_HUB_OFFLINE = '1'
@@ -22,16 +23,11 @@ if ($Device -eq 'cuda:0') {
 if ($WaitForIngest) {
     $running = Get-Process -Id $WaitForIngest -ErrorAction SilentlyContinue
     if ($running) {
-        if ($running.Path -ne $hp) { throw 'Unexpected process. Check the ingest job before continuing.' }
+        if ($running.Path -ne $cli) { throw 'Unexpected process. Check the ingest job before continuing.' }
         Wait-Process -Id $WaitForIngest
     }
 }
-foreach ($experiment in 'A','B') {
-    # Replaying an already completed ingest verifies it and records its manifest.
-    & $hp ingest --experiment $experiment
-    if ($LASTEXITCODE -ne 0) { throw "Index build failed for $experiment" }
-    & $hp inspect --experiment $experiment
-    if ($LASTEXITCODE -ne 0) { throw "Verification failed for $experiment" }
-    & $hp benchmark evaluation/edition.json --experiment $experiment --split dev
-    if ($LASTEXITCODE -ne 0) { Write-Warning "Benchmark failed for $experiment. See data/runs." }
-}
+& $cli ingest
+if ($LASTEXITCODE -ne 0) { throw 'Semantic indexing failed.' }
+& $cli inspect
+if ($LASTEXITCODE -ne 0) { throw 'Index verification failed.' }

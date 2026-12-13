@@ -62,6 +62,13 @@ class Vector:
         )
 
 
+def _configure_flag_model(model):
+    # FlagEmbedding sorts by token length before padding each batch. The generic
+    # single-call advice doesn't apply here. Keep other tokenizer warnings enabled.
+    model.tokenizer.deprecation_warnings["Asking-to-pad-a-fast-tokenizer"] = True
+    return model
+
+
 class BGE:
     def __init__(self, cfg):
         self.cfg = cfg
@@ -78,7 +85,8 @@ class BGE:
     def model(self):
         from FlagEmbedding import BGEM3FlagModel
 
-        return BGEM3FlagModel(weights(self.cfg), use_fp16=False, devices=self.cfg.device)
+        model = BGEM3FlagModel(weights(self.cfg), use_fp16=False, devices=self.cfg.device)
+        return _configure_flag_model(model)
 
     def encode(self, texts):
         c = self.cfg
@@ -145,7 +153,8 @@ class CrossEncoder:
     def model(self):
         from FlagEmbedding import FlagReranker
 
-        return FlagReranker(weights(self.cfg, True), devices=self.cfg.device, use_fp16=False)
+        model = FlagReranker(weights(self.cfg, True), devices=self.cfg.device, use_fp16=False)
+        return _configure_flag_model(model)
 
     def scores(self, pairs):
         if not pairs:

@@ -3,13 +3,12 @@
 import hashlib
 import json
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, PositiveInt, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-COLLECTIONS = dict(
-    A="hp_recursive", B="hp_semantic", C="hp_semantic_contextual", D="hp_recursive_contextual"
-)
+COLLECTION = "hp_semantic"
 
 
 def digest(obj):
@@ -22,10 +21,16 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
     root: Path = Path("data")
     qdrant_url: str = "http://127.0.0.1:6333"
+    llm_provider: Literal["gemini", "openai"] = "gemini"
     gemini_enabled: bool = False
     gemini_api_key: SecretStr | None = Field(default=None, exclude=True)
+    # A local project label, unchanged when rotating keys within the same project.
+    gemini_quota_project: str = Field(default="default", pattern=r"^[a-z0-9][a-z0-9_-]{0,62}$")
     gemini_flash: str = "gemini-3.5-flash"
     gemini_lite: str = "gemini-3.1-flash-lite"
+    openai_api_key: SecretStr | None = Field(default=None, exclude=True)
+    openai_quota_project: str = Field(default="default", pattern=r"^[a-z0-9][a-z0-9_-]{0,62}$")
+    openai_model: str = "gpt-4.1-mini"
     rpm: PositiveInt = 5
     daily_limit: PositiveInt = 100
     timeout: PositiveInt = 60
@@ -46,6 +51,7 @@ class Settings(BaseSettings):
     concurrency: PositiveInt = 4
     context_window: PositiveInt = 16384
     output_tokens: PositiveInt = 1024
+    series_output_tokens: PositiveInt = 4096
     retries: int = Field(2, ge=0, le=2)
     hops: PositiveInt = 3
     tool_calls: PositiveInt = 40
@@ -53,6 +59,3 @@ class Settings(BaseSettings):
     token_limit: PositiveInt = 64000
     recent_turns: PositiveInt = 4
     history_limit: PositiveInt = 2048
-    cluster_size: int = Field(8, ge=2)
-    depth: PositiveInt = 4
-    graph_depth: PositiveInt = 2

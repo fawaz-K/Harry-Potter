@@ -4,13 +4,14 @@ import json
 import logging
 import sqlite3
 import time
+from collections import defaultdict
 
 import numpy as np
 from qdrant_client import models as m
 from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 
-from .chunking import hierarchy, offsets, passage
-from .config import COLLECTIONS, digest
+from .chunking import child_uuid, hierarchy, offsets, parent_uuid
+from .config import COLLECTION, digest
 
 
 class Store:
@@ -20,7 +21,6 @@ class Store:
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS parents(id TEXT PRIMARY KEY, body TEXT);
         CREATE TABLE IF NOT EXISTS progress(build TEXT,source TEXT,stats TEXT,PRIMARY KEY(build,source));
-        CREATE TABLE IF NOT EXISTS knowledge(build TEXT,kind TEXT,body TEXT,PRIMARY KEY(build,kind));
         """)
 
     def parent(self, pid):
@@ -63,7 +63,7 @@ def create(client, name):
         )
 
 
-def inspect(client, store, name, version=None):
+def inspect(client, store, name, version, chapters):
     info = client.get_collection(name)
     params = info.config.params
     if (
@@ -72,39 +72,85 @@ def inspect(client, store, name, version=None):
         or "sparse" not in params.sparse_vectors
     ):
         raise ValueError("Unexpected vector schema")
+    return _verify_records(client, store, chapters, version, name)
+
+
+def _check_record(record, chapter, version):
+    a, b = record["start"], record["end"]
+    if (
+        record["corpus_version"] != version
+        or record["source_id"] != chapter.source_id
+        or record["book_id"] != chapter.book_id
+        or record["chapter_number"] != chapter.chapter_number
+        or record["source_hash"] != chapter.source_hash
+        or not 0 <= a < b <= len(chapter.text)
+        or record["original_text"] != chapter.text[a:b]
+    ):
+        raise ValueError(f"Stale or invalid source at {chapter.source_id}")
+    return a, b
+
+
+def _coverage(spans, start, end):
+    cursor, previous = start, start - 1
+    for a, b in spans:
+        if not previous < a <= cursor or not a < b <= end or b < cursor:
+            raise ValueError("Out-of-order, incomplete or overlapping duplicate boundaries")
+        previous, cursor = a, b
+    if cursor != end:
+        raise ValueError("Incomplete source coverage")
+
+
+def _verify_records(client, store, chapters, version, name):
+    """Validate stored anchors against the canonical edition, including chapter checkpoints."""
+    sources = {c.source_id: c for c in chapters}
+    grouped = defaultdict(lambda: defaultdict(list))
     cursor = None
-    parents = set()
     count = 0
-    books = set()
     while True:
         page, cursor = client.scroll(
-            name, limit=128, offset=cursor, with_payload=True, with_vectors=False
+            name, limit=128, offset=cursor, with_vectors=False, with_payload=True
         )
         for point in page:
-            p = point.payload
-            if version and p["corpus_version"] != version:
-                raise ValueError("Stale corpus")
-            parent = store.parent(p["parent_id"])
-            a, b = p["start"] - parent["start"], p["end"] - parent["start"]
-            if (
-                str(point.id) != p["child_id"]
-                or parent["source_id"] != p["source_id"]
-                or a < 0
-                or b > len(parent["original_text"])
-                or parent["original_text"][a:b] != p["original_text"]
-            ):
-                raise ValueError("Broken child anchor")
-            parents.add(p["parent_id"])
-            books.add(p["book_id"])
+            child = point.payload
+            source, pid = child["source_id"], child["parent_id"]
+            if source not in sources:
+                raise ValueError("Unknown chapter in semantic index")
+            a, b = _check_record(child, sources[source], version)
+            if str(point.id) != child["child_id"] or child_uuid(pid, a, b) != child["child_id"]:
+                raise ValueError(f"Invalid child identity at {source}")
+            grouped[source][pid].append((child["chunk_index"], a, b))
             count += 1
         if cursor is None:
             break
-    if count != client.count(name, exact=True).count:
-        raise ValueError("Count mismatch")
-    return dict(points=count, parents=len(parents), books=sorted(books))
+    if client.count(name, exact=True).count != count:
+        raise ValueError("Collection changed during scan")
+    checkpoints = {
+        s: len(json.loads(stats))
+        for s, stats in store.db.execute("SELECT source,stats FROM progress WHERE build=?", (name,))
+    }
+    parent_count = 0
+    for source, chapter in sources.items():
+        parents = []
+        for pid, rows in grouped[source].items():
+            p = store.parent(pid)
+            a, b = _check_record(p, chapter, version)
+            if p["parent_id"] != pid or parent_uuid(version, source, a, b) != pid:
+                raise ValueError(f"Invalid parent at {source}")
+            rows.sort()
+            if [i for i, _, _ in rows] != list(range(len(rows))):
+                raise ValueError("Invalid child sequence")
+            children = [(x, y) for _, x, y in rows]
+            _coverage(children, a, b)
+            parents.append((a, b, children))
+        parents.sort()
+        _coverage([(a, b) for a, b, _ in parents], 0, len(chapter.text))
+        if checkpoints.get(source) != sum(len(row[2]) for row in parents):
+            raise ValueError(f"Checkpoint mismatch at {source}")
+        parent_count += len(parents)
+    return dict(points=count, parents=parent_count, books=sorted({ch.book_id for ch in chapters}))
 
 
-def build_id(cfg, version, exp):
+def build_id(cfg, version):
     keys = {
         "parent",
         "parent_overlap",
@@ -116,11 +162,7 @@ def build_id(cfg, version, exp):
         "embed_revision",
         "max_length",
     }
-    if exp in "CD":
-        keys.add("gemini_lite")
-    return (
-        COLLECTIONS[exp] + "__" + digest([version, cfg.model_dump(include=keys), "chunk-v1"])[:20]
-    )
+    return COLLECTION + "__" + digest([version, cfg.model_dump(include=keys), "chunk-v1"])[:20]
 
 
 def upsert(client, name, points):
@@ -151,9 +193,9 @@ def upsert(client, name, points):
                 time.sleep(2**attempt)
 
 
-def ingest(client, store, model, llm, cfg, version, chapters, exp):
-    alias = COLLECTIONS[exp]
-    name = build_id(cfg, version, exp)
+def ingest(client, store, model, cfg, version, chapters):
+    alias = COLLECTION
+    name = build_id(cfg, version)
     if not client.collection_exists(name):
         with store.db:
             store.db.execute("DELETE FROM progress WHERE build=?", (name,))
@@ -168,7 +210,7 @@ def ingest(client, store, model, llm, cfg, version, chapters, exp):
             continue
         lengths = []
         end = 0
-        for p, children in hierarchy(chapter, version, exp, model, cfg, llm):
+        for p, children in hierarchy(chapter, version, model, cfg):
             if p["start"] > end:
                 raise ValueError("Parent coverage gap")
             end = p["end"]
@@ -186,7 +228,7 @@ def ingest(client, store, model, llm, cfg, version, chapters, exp):
                 raise ValueError("Incomplete child coverage")
             for start in range(0, len(children), cfg.batch):
                 batch = children[start : start + cfg.batch]
-                vectors = model.encode([passage(c) for c in batch])
+                vectors = model.encode([c["original_text"] for c in batch])
                 points = [
                     m.PointStruct(id=c["child_id"], payload=c, vector=v.named())
                     for c, v in zip(batch, vectors, strict=True)
@@ -203,7 +245,7 @@ def ingest(client, store, model, llm, cfg, version, chapters, exp):
             json.dumps(dict(build=name, source=chapter.source_id, children=len(lengths)))
         )
         stats += lengths
-    report = inspect(client, store, name, version)
+    report = inspect(client, store, name, version, chapters)
     if report["points"] != len(stats) or report["books"] != list(range(1, 8)):
         raise ValueError("Incomplete build")
     aliases = {a.alias_name: a.collection_name for a in client.get_aliases().aliases}
