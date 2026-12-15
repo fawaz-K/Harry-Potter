@@ -7,6 +7,7 @@ from test_storage import Encoder
 from hp_rag.chunking import hierarchy
 from hp_rag.config import Settings
 from hp_rag.conversation import recent, reset, saver
+from hp_rag.gemini import Gemini
 from hp_rag.generation import Answer, Verdict, Verification
 from hp_rag.ingest import load
 from hp_rag.orchestration import Assistant
@@ -106,6 +107,31 @@ def test_flow(tmp_path):
 def test_limits(tmp_path):
     result = create(tmp_path, tool_calls=1).run("Who?", "a")
     assert result["failure"] == "Limit" and not result["verified"]
+
+
+def test_disabled_gemini_follow_up_preserves_the_thread(tmp_path):
+    gemini = Gemini(Settings(root=tmp_path, gemini_enabled=False))
+
+    class CachedFirstTurn(Mock):
+        def ask(self, instruction, data, schema, **kwargs):
+            if schema == Analysis and data["question"] == "Why did she carry it?":
+                return gemini.ask(instruction, data, schema, **kwargs)
+            return super().ask(instruction, data, schema, **kwargs)
+
+    try:
+        app = create(tmp_path, llm=CachedFirstTurn(), interactive=True)
+        first = app.run("Who carried the key?", "same-thread")
+        failed = app.run("Why did she carry it?", "same-thread")
+        assert first["verified"]
+        assert failed["failure"] == "GeminiDisabledError"
+        assert failed["failure_stage"] == "analyze"
+        assert "GEMINI_ENABLED=true" in failed["answer"]["answer"]
+        assert failed["history"] == first["history"]
+        assert failed["references"] == [] and gemini.calls == 0
+        resumed = app.run("Who carried the key?", "same-thread")
+        assert resumed["verified"] and len(resumed["history"]) == 2
+    finally:
+        gemini.db.close()
 
 
 def test_long_history_keeps_recent_turns_and_condenses_only_older_ones(tmp_path):

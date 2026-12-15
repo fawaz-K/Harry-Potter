@@ -109,14 +109,14 @@ uv pip install --python .venv-gpu/Scripts/python.exe -c requirements.lock -e ".[
 uv pip check --python .venv-gpu/Scripts/python.exe
 ~~~
 
-Cache both BGE models once before using the offline GPU launcher. If you still need to build the index, set `$env:DEVICE = 'cuda:0'` and run `.\.venv-gpu\Scripts\hp-rag.exe ingest` followed by `.\.venv-gpu\Scripts\hp-rag.exe inspect`.
+Cache both BGE models once before using the GPU launcher. If you still need to build the index, set `$env:DEVICE = 'cuda:0'` and run `.\.venv-gpu\Scripts\hp-rag.exe ingest` followed by `.\.venv-gpu\Scripts\hp-rag.exe inspect`.
 
 ~~~powershell
 .\.venv-gpu\Scripts\python.exe -c "from hp_rag.config import Settings; from hp_rag.models import weights; cfg = Settings(); weights(cfg); weights(cfg, rerank=True)"
 .\scripts\chat-gpu.ps1
 ~~~
 
-The launcher prints the GPU model it uses. CPU and GPU chat both use the published index.
+The launcher prints the GPU model it uses and loads both BGE models from disk. CPU and GPU chat both use the published index and the configured API provider. A turn with `Gemini requests 0` can come entirely from the Gemini response cache. Uncached follow-ups require a configured provider. If chat reports `GeminiDisabledError`, configure the provider as described in [Configure the API provider](#2-configure-the-api-provider), then restart with `.\scripts\chat-gpu.ps1 -Thread <thread-id>` using the `thread` value from the JSON reply.
 
 ## Use the chat
 

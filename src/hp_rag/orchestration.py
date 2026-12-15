@@ -10,7 +10,7 @@ from pydantic import BaseModel, ValidationError
 
 from .context import answer_limit, optimize, public
 from .conversation import SCHEMA, recent
-from .gemini import QuotaError
+from .gemini import GeminiDisabledError, QuotaError
 from .generation import Answer, abstain, assess, citations, generate, verify_answer
 from .query import Query, analyze
 from .retrieval import rerank, retrieve
@@ -55,7 +55,7 @@ class CitationError(ValueError):
 
 
 def failure_message(stage, exc):
-    if isinstance(exc, Limit):
+    if isinstance(exc, (GeminiDisabledError, Limit)):
         reason = str(exc)
     elif isinstance(exc, QuotaError):
         reason = "API request quota reached. Check your provider quota and local limits."
@@ -302,7 +302,14 @@ class Assistant:
                         session.wait(label)
                     result = fn(s)
                     self.charge(0)
-                except (QuotaError, Limit, TimeoutError, ValueError, ConnectionError) as exc:
+                except (
+                    GeminiDisabledError,
+                    QuotaError,
+                    Limit,
+                    TimeoutError,
+                    ValueError,
+                    ConnectionError,
+                ) as exc:
                     result = dict(
                         next="finish",
                         failure=type(exc).__name__,

@@ -20,6 +20,10 @@ class QuotaError(RuntimeError):
     pass
 
 
+class GeminiDisabledError(RuntimeError):
+    pass
+
+
 def prompt(instruction, data):
     return (
         instruction
@@ -143,9 +147,12 @@ class Gemini(RemoteModel):
         if self.client:
             return
         c = self.cfg
-        if not c.gemini_enabled or not c.gemini_api_key:
-            raise RuntimeError(
-                "Live Gemini disabled. Set GEMINI_API_KEY and explicitly enable GEMINI_ENABLED with a free-tier project."
+        if not c.gemini_enabled or not (
+            c.gemini_api_key and c.gemini_api_key.get_secret_value().strip()
+        ):
+            raise GeminiDisabledError(
+                "Live Gemini is disabled. Set GEMINI_API_KEY and GEMINI_ENABLED=true in .env "
+                "for a free-tier project, then restart chat with the same thread."
             )
         from google import genai
         from google.genai import types

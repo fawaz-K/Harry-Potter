@@ -13,7 +13,7 @@ from .chat import ChatSession
 from .config import digest
 from .conversation import saver
 from .evaluation import aggregate, dataset, grade, manifest, metrics, ranked, usage
-from .gemini import QuotaError
+from .gemini import GeminiDisabledError, QuotaError
 from .orchestration import Assistant
 
 
@@ -158,7 +158,11 @@ def execute(args, cfg, version, chapters, name, client, store, model, llm, ranke
         rows.append(row)
         with (folder / "results.jsonl").open("a", encoding="utf-8") as out:
             out.write(json.dumps(row) + "\n")
-        if row.get("failure") in (QuotaError.__name__, "RuntimeError"):
+        if row.get("failure") in (
+            GeminiDisabledError.__name__,
+            QuotaError.__name__,
+            "RuntimeError",
+        ):
             break
     report = dict(
         total=len(questions),
