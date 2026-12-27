@@ -174,17 +174,17 @@ def leaves(client, name, chapters, version, sample):
     return chosen
 
 
-def previous_runtime(meta):
-    """Read-only compatibility for the Qwen patch upgrade during the full build."""
+def previous_runtime(meta, current="0.40.25", previous="0.40.22"):
+    """Compatibility across an Ollama patch upgrade for the same Qwen model digest."""
     models = meta.get("models", {})
     if not models or not all(
         len(identity) == 3
         and identity[0] == "qwen3.5:4b-q4_K_M"
-        and identity[2] == "0.40.25"
+        and identity[2] == current
         for identity in models.values()
     ):
         return None
-    return dict(meta, models={k: (v[0], v[1], "0.40.22") for k, v in models.items()})
+    return dict(meta, models={k: (v[0], v[1], previous) for k, v in models.items()})
 
 
 class Build:
@@ -397,6 +397,11 @@ def publication_key(name, meta, sample):
 def read_keys(cfg, llm, kind, name):
     meta = signature(cfg, llm, kind)
     yield publication_key(name, meta, cfg.index_sample)
+    # Published snapshots stay readable after Ollama updates itself.
+    # shortcut: each new patch release needs checking and adding here.
+    if older := previous_runtime(meta, "0.40.26", "0.40.25"):
+        meta = older
+        yield publication_key(name, meta, cfg.index_sample)
     previous = previous_runtime(meta) if kind == "raptor" else None
     if previous:
         yield publication_key(name, previous, cfg.index_sample)
