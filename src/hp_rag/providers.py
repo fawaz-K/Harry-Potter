@@ -205,7 +205,6 @@ class Ollama:
     def ask(self, instruction, data, schema, flash=False, limit=None):
         final = schema.__name__ == "Answer"
         drafted = schema.__name__ in ("Answer", "Bundle")
-        adaptive_limit = self.cfg.adaptive and limit is None
         if self.cfg.adaptive and limit is None:
             cap = {
                 "Plan": 384,
@@ -229,10 +228,9 @@ class Ollama:
                     if drafted and self.stream_callback:
                         self.stream_callback(piece)
             except ValueError as exc:
-                if (
-                    adaptive_limit
-                    and limit < self.cfg.output_tokens
-                    and "output budget" in str(exc)
+                # Per-call caps are estimates: retry a cut-off reply once with the full budget.
+                if (limit or self.cfg.output_tokens) < self.cfg.output_tokens and (
+                    "output budget" in str(exc)
                 ):
                     add("budget_retries")
                     self.reset_draft(drafted)

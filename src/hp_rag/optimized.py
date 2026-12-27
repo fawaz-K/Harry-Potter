@@ -72,7 +72,12 @@ def ask(llm, instruction, data, schema, **kwargs):
 
 def labeled(rows):
     labels = {f"E{i}": row["id"] for i, row in enumerate(rows, 1)}
-    return [dict(row, id=label) for label, row in zip(labels, public(rows), strict=True)], labels
+    # A small local model splices offsets into IDs and repeats them until the reply is cut.
+    hidden = ("id", "source_id", "start", "end")
+    return [
+        dict(id=label, **{k: v for k, v in row.items() if k not in hidden})
+        for label, row in zip(labels, public(rows), strict=True)
+    ], labels
 
 
 def plan(llm, text, history, chapters):
@@ -408,6 +413,9 @@ def build_nodes(cfg, chapters, name, client, store, model, llm, ranker, auxiliar
         assessments = dict(s["assessments"])
         for raw in s["active"]:
             qid = raw["query_id"].removeprefix("retry-")
+            # A retry only adds passages, so a second opinion must not withdraw support.
+            if s["retry_count"] and assessments.get(qid, {}).get("supported"):
+                continue
             rows = s["part_context"].get(qid, [])
             question = next(
                 q["query"] for q in s["analysis"]["retrieval_queries"] if q["query_id"] == qid
