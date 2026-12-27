@@ -353,7 +353,8 @@ def build_nodes(cfg, chapters, name, client, store, model, llm, ranker, auxiliar
             rows = {cid: row for cid, row in s["selected"].items() if q.query_id in row["matches"]}
             records = optimize(store, rows, q.query, [], llm, budget)
             key = q.query_id.removeprefix("retry-")
-            if key != q.query_id:
+            # A local fallback cuts the tail of a cloud prompt, so best passages go first.
+            if key != q.query_id or budget is not cfg:
                 records.sort(
                     key=lambda r: min(
                         (
