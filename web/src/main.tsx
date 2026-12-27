@@ -4,7 +4,6 @@ import { get, set, values } from 'idb-keyval'
 import { ChevronDown, Moon, Plus, Settings, Sun, X } from 'lucide-react'
 import {
   ask,
-  copyForColab,
   providers,
   type Config,
   type Conversation as Thread,
@@ -35,7 +34,6 @@ function App() {
   const [busy, working] = useState(false)
   const [performanceProfile, setPerformanceProfile] = useState('accuracy')
   const [notice, warn] = useState('')
-  const [copied, setCopied] = useState('')
   const [hide, collapse] = useState(false)
   const [right, show] = useState(false)
   const [full, maximize] = useState(false)
@@ -76,7 +74,6 @@ function App() {
     else dialog.current?.close()
   }, [modal])
   function switchTo(t: Thread) {
-    setCopied('')
     sessionStorage.thread = t.id
     load(t)
     select('')
@@ -98,7 +95,6 @@ function App() {
   async function send(question: string) {
     if (!cfg || busy) return
     working(true)
-    setCopied('')
     select('')
     warn('')
     const turn: Turn = {
@@ -117,15 +113,7 @@ function App() {
     update(turn)
     try {
       const request = ask(turn, thread.id, mode, update, performanceProfile)
-      if (
-        provider === 'colab' &&
-        typeof ClipboardItem !== 'undefined' &&
-        typeof navigator.clipboard?.write === 'function'
-      ) {
-        const copying = copyForColab(request.then(() => current))
-        await request
-        if (await copying) setCopied(turn.id)
-      } else await request
+      await request
     } catch (err) {
       update({ ...current, draft: undefined, error: (err as Error).message })
     } finally {
@@ -208,8 +196,6 @@ function App() {
         }}
       >
         <Conversation
-          copied={copied}
-          onCopy={setCopied}
           turns={thread.turns}
           speech={cfg?.speech}
           key={thread.id}
@@ -227,11 +213,7 @@ function App() {
           }}
           notice={
             notice ||
-            (provider === 'colab'
-              ? 'Send copies your question and excerpts to the clipboard when ready. Paste in Colab to generate. Ask a self-contained question.'
-              : cloud
-                ? 'Cloud profiles may receive your questions, chat history and book passages.'
-                : '')
+            (cloud ? 'Cloud profiles may receive your questions, chat history and book passages.' : '')
           }
         />
         {!hide && (

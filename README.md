@@ -177,5 +177,5 @@ The Python suite needs no services. Some tests are skipped unless `HP_TEST_SERVE
 ## More documentation
 
 - [Pipeline](docs/pipeline.md)
-- [Operations](docs/operations.md): web API, auxiliary indexes, performance, storage, backups and Colab
+- [Operations](docs/operations.md): web API, auxiliary indexes, performance, storage and backups
 - [Evaluation history](docs/history.md)

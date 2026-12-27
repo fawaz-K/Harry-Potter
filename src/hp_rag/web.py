@@ -18,7 +18,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .api import open_assistant
-from .colab import prepare
 from .config import LOCAL, Profile, Provider, Settings
 from .tracing import Trace
 
@@ -32,7 +31,7 @@ class Turn(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     conversation_id: UUID
     question: str = Field(min_length=1, max_length=4000)
-    provider: Provider | Literal["colab"]
+    provider: Provider
     performance_profile: Profile | None = None
     strategy: Literal["auto", "hybrid", "raptor", "graph", "both"] = "auto"
 
@@ -65,23 +64,20 @@ def profiles(cfg):
         nvidia=cfg.nvidia_model,
     )
     return {
-        "colab": dict(model="Qwen 3.5 9B", enabled=True),
-        **{
-            key: dict(
-                model=model,
-                enabled=key in LOCAL
-                or (
-                    not cfg.offline
-                    and bool(
-                        cfg.gemini_enabled and cfg.gemini_api_key
-                        if key == "gemini"
-                        else cfg.groq_api_key if key == "groq"
-                        else cfg.nvidia_api_key if key == "nvidia" else cfg.openai_api_key
-                    )
-                ),
-            )
-            for key, model in models.items()
-        },
+        key: dict(
+            model=model,
+            enabled=key in LOCAL
+            or (
+                not cfg.offline
+                and bool(
+                    cfg.gemini_enabled and cfg.gemini_api_key
+                    if key == "gemini"
+                    else cfg.groq_api_key if key == "groq"
+                    else cfg.nvidia_api_key if key == "nvidia" else cfg.openai_api_key
+                )
+            ),
+        )
+        for key, model in models.items()
     }
 
 
@@ -98,9 +94,7 @@ def config():
     return dict(
         profiles=profiles(cfg),
         performance_profile=cfg.performance_profile,
-        default="colab"
-        if getattr(app.state, "colab_default", False)
-        else cfg.llm_provider,
+        default=cfg.llm_provider,
         raptor=cfg.raptor_enabled,
         graph=cfg.graph_enabled,
         sample=cfg.index_sample,
@@ -116,9 +110,7 @@ def settings(turn):
     options = dict(strategy="auto")
     if turn.performance_profile:
         options["performance_profile"] = turn.performance_profile
-    if turn.provider == "colab":
-        options.update(offline=True, llm_provider="qwen", task_providers={}, release_models=True)
-    elif turn.provider != base.llm_provider:
+    if turn.provider != base.llm_provider:
         options.update(
             llm_provider=turn.provider,
             task_providers={**base.task_providers, "answer": turn.provider},
@@ -129,7 +121,7 @@ def settings(turn):
             raptor_enabled=turn.strategy in ("raptor", "both"),
             graph_enabled=turn.strategy in ("graph", "both"),
         )
-    if "task_providers" in options and turn.provider != "colab":
+    if "task_providers" in options:
         # Retain the server's indexing profiles for configured auxiliary branches.
         tasks = []
         if base.raptor_enabled and options.get("raptor_enabled", True):
@@ -139,11 +131,7 @@ def settings(turn):
         if tasks and base.enrichment:
             tasks.append("enrichment")
         options["task_providers"].update({task: base.provider_for(task) for task in tasks})
-    cfg = Settings(**options)
-    # BaseSettings merges nested dicts with .env even if passed an empty mapping.
-    if turn.provider == "colab":
-        cfg.task_providers = {}
-    return cfg
+    return Settings(**options)
 
 
 def run_turn(turn, cfg, emit, request_id, started):
@@ -153,22 +141,12 @@ def run_turn(turn, cfg, emit, request_id, started):
         trace.starts.update(pipeline=started, question=started)
         trace.seen.add("question")
         try:
-            if turn.provider == "colab":
-                evidence = prepare(cfg, turn.question)
-                result = dict(
-                    answer=f"Ready for Colab with {len(evidence)} excerpts.",
-                    verified=False,
-                    sources=[],
-                    evidence=[],
-                    insufficient_evidence=False,
+            with open_assistant(cfg, stream_callback=trace.token) as assistant:
+                trace.stop("question", index=assistant.name)
+                result = assistant.ask(
+                    turn.question, thread="web-" + thread, include_evidence=True
                 )
-            else:
-                with open_assistant(cfg, stream_callback=trace.token) as assistant:
-                    trace.stop("question", index=assistant.name)
-                    result = assistant.ask(
-                        turn.question, thread="web-" + thread, include_evidence=True
-                    )
-                    result.pop("thread")
+                result.pop("thread")
         except Exception as exc:
             label = next(reversed(trace.starts))
             logging.getLogger(__name__).warning(
@@ -177,8 +155,6 @@ def run_turn(turn, cfg, emit, request_id, started):
             message = "Check the local services, corpus and published index."
             if str(exc).startswith(("No compatible graph index.", "No compatible raptor index.")):
                 message = "No matching auxiliary index. Check the sample size and indexing profiles or choose hybrid."
-            elif turn.provider == "colab":
-                message = "Check your book filters, local models and index. Try Hybrid only."
             elif label != "question":
                 message = "Check the provider, model and local service availability."
             result = dict(
