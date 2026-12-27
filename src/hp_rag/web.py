@@ -10,8 +10,9 @@ from time import perf_counter
 from typing import Literal
 from uuid import UUID, uuid4
 
+import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -34,6 +35,20 @@ class Turn(BaseModel):
     provider: Provider | Literal["colab"]
     performance_profile: Profile | None = None
     strategy: Literal["auto", "hybrid", "raptor", "graph", "both"] = "auto"
+
+
+class Speech(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    # Caps what one click can take from the ElevenLabs quota.
+    text: str = Field(min_length=1, max_length=5000)
+
+
+# ElevenLabs premade voice "George"; free-tier keys cannot use library voices.
+VOICE = "JBFqnCBsd6RMkjVDRZzb"
+
+
+def speech_enabled(cfg):
+    return bool(cfg.elevenlabs_api_key and not cfg.offline)
 
 
 def profiles(cfg):
@@ -86,6 +101,7 @@ def config():
         graph=cfg.graph_enabled,
         sample=cfg.index_sample,
         overrides=cfg.task_providers,
+        speech=speech_enabled(cfg),
     )
 
 
@@ -281,6 +297,34 @@ async def chat(turn: Turn, request: Request):
         media_type="text/event-stream",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )
+
+
+@app.post("/api/speech")
+def speech(body: Speech, request: Request):
+    if request.headers.get("sec-fetch-site") == "cross-site":
+        raise HTTPException(403, "Use the local dashboard.")
+    cfg = Settings()
+    if not speech_enabled(cfg):
+        raise HTTPException(400, "Voice is off. Check the ElevenLabs key and offline mode.")
+    try:
+        reply = httpx.post(
+            "https://api.elevenlabs.io/v1/text-to-speech/" + VOICE,
+            headers={"xi-api-key": cfg.elevenlabs_api_key.get_secret_value()},
+            json={"text": body.text, "model_id": "eleven_flash_v2_5"},
+            timeout=cfg.timeout,
+        )
+        reply.raise_for_status()
+    except httpx.HTTPError as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        logging.getLogger(__name__).warning("Speech failed (%s %s)", type(exc).__name__, status)
+        raise HTTPException(
+            502,
+            {
+                401: "ElevenLabs rejected the key or the quota is used up.",
+                429: "ElevenLabs is rate limiting. Retry shortly.",
+            }.get(status, "ElevenLabs is unavailable."),
+        ) from None
+    return Response(reply.content, media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
 
 
 dist = Path("web/dist")

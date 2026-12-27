@@ -6,4 +6,4 @@
 - **User:** a reader asking questions and checking the evidence, often at night. (assumption)
 - **Look:** a night library: parchment, ink, candle gold, star charts. Spectacle stays in the welcome screen, mascot and diagram; answers stay calm.
 - **Mascot:** an original pixel apprentice archivist. No film or book characters, crests, logo or film lettering.
-- **Later:** ElevenLabs voice (not built). `OFFLINE=true` must block it.
+- **Voice:** verified answers can be read aloud through ElevenLabs; mic input is later. `OFFLINE=true` blocks it.
