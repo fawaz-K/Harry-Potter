@@ -68,12 +68,6 @@ def compare(args, cfg, version, chapters, name, client, store):
             llm_provider=cfg.llm_provider if label == "A" else "qwen",
             offline=label != "A",
         )
-        if getattr(args, "answer_model", None):
-            if label == "A":
-                raise ValueError("Local model comparison requires a local arm")
-            env.update(task_providers={"answer": "ollama"}, ollama_model=args.answer_model)
-        if getattr(args, "whole_answer", False):
-            env["verify_claims"] = False
         settings = Settings(**(dict(cfg) | env))
         if label == "F":
             from .indexes import active_id

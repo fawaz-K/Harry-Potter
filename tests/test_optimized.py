@@ -68,14 +68,14 @@ class Planner(Mock):
 
 def test_simple_path_has_only_plan_and_answer(tmp_path):
     llm = Planner()
-    state = create(tmp_path, llm=llm, pipeline_mode="optimized").run("Who carried the key?", "a")
+    state = create(tmp_path, llm=llm).run("Who carried the key?", "a")
     assert state["verified"]
     assert [schema for schema, _ in llm.requests] == [Plan, Answer]
 
 
 def test_complex_partial_and_one_retry(tmp_path):
     llm = Planner(multipart=True, reject=True)
-    state = create(tmp_path, llm=llm, pipeline_mode="optimized").run("Who and where?", "a")
+    state = create(tmp_path, llm=llm).run("Who and where?", "a")
     assert state["verified"] and state["partial"]
     assert state["missing"] == ["2"] and state["retry_count"] == 1
     assert state["active"][0]["query_id"] == "retry-2"
@@ -84,7 +84,7 @@ def test_complex_partial_and_one_retry(tmp_path):
 
 
 def test_invalid_citations_never_returned(tmp_path):
-    state = create(tmp_path, llm=Planner(bad_id=True), pipeline_mode="optimized").run("Who?", "a")
+    state = create(tmp_path, llm=Planner(bad_id=True)).run("Who?", "a")
     assert not state["verified"] and not state["references"]
     assert state["retry_count"] == 1
 

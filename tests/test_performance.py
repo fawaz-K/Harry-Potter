@@ -147,6 +147,7 @@ def test_replay_only_for_exact_verified_local_work(tmp_path):
             llm=providers,
             interactive=True,
             llm_provider="qwen",
+            llm_fallbacks=[],
             task_providers={},
             release_models=False,
             persistent_cache=True,
@@ -159,7 +160,7 @@ def test_replay_only_for_exact_verified_local_work(tmp_path):
     replay = turn("second", "version1")
     changed = turn("third", "version2")
     assert replay["verified"] and replay["sources"] == original["sources"]
-    for stage in ("analysis", "search", "context", "assessment", "answer"):
+    for stage in ("analysis", "search"):
         assert replay["performance"][stage + "_hits"] == 1
         assert stage + "_hits" not in changed["performance"]
     assert original["performance"]["searched"] == ["hybrid"]

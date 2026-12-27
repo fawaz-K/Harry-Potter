@@ -54,12 +54,6 @@ def build_parser():
     bench.add_argument("--share-scores", action="store_true")
     bench.add_argument("--storage", choices=["fp32", "fp16", "colbert16"])
     bench.add_argument("--colbert-pool", type=int)
-    bench.add_argument(
-        "--answer-model", help="Installed local Ollama tag for answers and verification only"
-    )
-    bench.add_argument(
-        "--whole-answer", action="store_true", help="Compare with whole-answer verification"
-    )
     return parser
 
 

@@ -37,7 +37,6 @@ class Settings(BaseSettings):
     root: Path = Path("data")
     qdrant_url: str = "http://127.0.0.1:6333"
     llm_provider: Provider = "groq"
-    pipeline_mode: Literal["optimized", "legacy"] = "optimized"
     llm_fallbacks: list[Provider] = Field(default_factory=lambda: ["nvidia", "gemini", "ollama"])
     colbert_enabled: bool = False
     offline: bool = False
@@ -98,7 +97,6 @@ class Settings(BaseSettings):
     result_cache_mb: int = Field(128, ge=0)
     retain_checkpoints: PositiveInt = 20
     compress_auxiliary: bool = True
-    verify_claims: bool = True
     qdrant_storage: Path = Path(".runtime/local/storage/collections")
 
     @property
@@ -111,7 +109,7 @@ class Settings(BaseSettings):
     @property
     def local(self):
         providers = {self.llm_provider, *self.llm_fallbacks}
-        if self.pipeline_mode == "legacy" or self.workload == "index":
+        if self.workload == "index":
             providers.update(self.task_providers.values())
         return bool(providers & LOCAL)
 
@@ -181,11 +179,8 @@ class Settings(BaseSettings):
     # Prompt budget for cloud models when a local fallback clamps context_window.
     cloud_context: PositiveInt = 6144
     output_tokens: PositiveInt = 1024
-    series_output_tokens: PositiveInt = 4096
     retries: int = Field(2, ge=0, le=2)
-    hops: PositiveInt = 3
     tool_calls: PositiveInt = 40
     seconds: PositiveInt = 300
     token_limit: PositiveInt = 64000
     recent_turns: PositiveInt = 4
-    history_limit: PositiveInt = 2048

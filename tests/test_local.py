@@ -3,9 +3,9 @@ import threading
 
 import httpx
 import pytest
+from test_workflow import Verification
 
 from hp_rag.config import Settings
-from hp_rag.generation import Verification
 from hp_rag.providers import LocalError, Ollama, Providers
 from hp_rag.storage import build_id
 

@@ -84,7 +84,6 @@ def main():
         BATCH="2",
         RERANK_BATCH="2",
         PERSISTENT_CACHE="false",
-        VERIFY_CLAIMS="true",
         QDRANT_URL="http://127.0.0.1:6333",
         PYTHONUTF8="1",
         ROOT="data",

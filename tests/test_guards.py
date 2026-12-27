@@ -9,14 +9,12 @@ from zipfile import ZipFile
 import pytest
 from sample_books import fixture
 from test_storage import Encoder
-from test_workflow import Mock, create
+from test_workflow import Verdict
 
 from hp_rag.config import Settings
 from hp_rag.evaluation import grade
 from hp_rag.gemini import Gemini, QuotaError
-from hp_rag.generation import Verdict
 from hp_rag.ingest import load
-from hp_rag.orchestration import Bridge
 
 
 def test_epub(tmp_path):
@@ -89,28 +87,6 @@ def test_sdk_disabled_and_cache(tmp_path, monkeypatch):
         assert g.ask("verify", {}, Verdict).supported
         assert g.count("count me") == 5
     assert calls[-2:] == [cfg.gemini_lite, cfg.gemini_flash] and len(calls) == 4
-
-
-def test_verified_hop(tmp_path):
-    class Hop(Mock):
-        bridged = False
-
-        def ask(self, instruction, data, schema, **kwargs):
-            if schema == Verdict and not self.bridged:
-                return Verdict(
-                    supported=False,
-                    missing=["place"],
-                    follow_up="Where did Mira go?",
-                    basis_ids=[data["evidence"][0]["id"]],
-                )
-            if schema == Bridge:
-                self.bridged = True
-                return Bridge(supported=True)
-            return super().ask(instruction, data, schema, **kwargs)
-
-    app = create(tmp_path, llm=Hop())
-    result = app.run("Who carried a key, and where?", "hop")
-    assert result["verified"] and result["hops"] == 2 and app.llm.bridged
 
 
 def test_ragas_with_mock_judge():

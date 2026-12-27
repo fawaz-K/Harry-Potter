@@ -3,12 +3,11 @@ from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
-from test_workflow import Mock, create
+from test_workflow import Mock, Verdict, create
 
 from hp_rag.chat import ChatSession
 from hp_rag.config import Settings
 from hp_rag.gemini import MODEL_CHECK_SECONDS, Gemini
-from hp_rag.generation import Verdict
 from hp_rag.query import Query, Scope
 
 
@@ -79,8 +78,8 @@ def test_retry_equivalence_and_fresh_turn(tmp_path):
     llm = Counting()
     app = create(tmp_path, llm=llm, interactive=True)
     one = app.run("Who carried the key?", "one")
-    assert one["hops"] == 2 and one["retry_count"] == 2 and llm.batches == 2
-    assert set(next(iter(one["selected"].values()))["matches"]) == {"one", "retry-1-0"}
+    assert one["hops"] == 2 and one["retry_count"] == 1 and llm.batches == 2
+    assert set(next(iter(one["selected"].values()))["matches"]) == {"1", "retry-1"}
     reference = create(tmp_path, llm=Counting()).run("Who carried the key?", "reference")
     for k in ("answer", "trace", "candidates", "selected", "context", "references", "verified"):
         assert one[k] == reference[k]

@@ -248,16 +248,40 @@ def build_nodes(cfg, chapters, name, client, store, model, llm, ranker, auxiliar
                 if owner.exclusive or pressure(cfg):
                     release(model)
 
-        new, _ = owner.session.retrieve(name, qs, run_search) if owner.session else run_search()
+        new, timing = (
+            owner.session.retrieve(name, qs, run_search) if owner.session else run_search()
+        )
+        from .tracing import current, passages
+
+        if trace := current.get():
+            cached = not any(timing.values())
+            if cached:
+                for node in ("encode", *trace.routes):
+                    trace.skip(node, "Reused an exact search result")
+            trace.start(
+                "aggregate", previous=len(s["candidates"]), incoming=len(new), cached=cached
+            )
         combined = dict(s["candidates"])
         for cid, row in new.items():
             if cid in combined:
                 row["matches"] = {**combined[cid]["matches"], **row["matches"]}
             combined[cid] = row
-        from .tracing import current
-
-        if trace := current.get():
+        if trace:
             trace.passages = len(combined)
+            contributions = sum(
+                len(match.get("ranks", {"hybrid": 1}))
+                for item in new.values()
+                for qid, match in item["matches"].items()
+                if qid in timing
+            )
+            trace.stop(
+                "aggregate",
+                branch_hits=contributions,
+                unique_passages=len(combined),
+                duplicates=len(s["candidates"]) + contributions - len(combined),
+                candidates=passages(combined),
+            )
+            trace.event("retrieve", "retrieval_results", "running", dict(passages=len(combined)))
         return dict(candidates=combined, hops=s["hops"] + 1)
 
     def rank(s):
@@ -273,7 +297,8 @@ def build_nodes(cfg, chapters, name, client, store, model, llm, ranker, auxiliar
                     fresh = {cid: row for cid, row in rows.items() if cid not in s["selected"]}
                     if fresh:
                         rows = fresh
-                result = rerank(rows, [q], ranker, k=12 if broad else 5, cfg=cfg, full=True)
+                scorer = owner.session or ranker
+                result = rerank(rows, [q], scorer, k=12 if broad else 5, cfg=cfg, full=True)
                 if broad:
                     # Give distinct chapters a chance to contribute to a broad answer.
                     ordered = sorted(
@@ -306,38 +331,46 @@ def build_nodes(cfg, chapters, name, client, store, model, llm, ranker, auxiliar
         if cfg.local and not cfg.offline:
             if getattr(llm, "last_provider", cfg.llm_provider) not in LOCAL:
                 budget = cfg.model_copy(
-                    update=dict(
-                        context_window=max(cfg.context_window, cfg.cloud_context),
-                        series_output_tokens=cfg.output_tokens,
-                    )
+                    update=dict(context_window=max(cfg.context_window, cfg.cloud_context))
                 )
+
+        from .tracing import current
+
+        if trace := current.get():
+            trace.window = budget.context_window
 
         def interleave(groups):
             # Best passage of every part first, so trimming the tail stays fair.
             tiers = zip_longest(*groups.values())
             return list({r["id"]: r for tier in tiers for r in tier if r}.values())
 
+        def concatenate(groups):
+            return list({r["id"]: r for rows in groups.values() for r in rows}.values())
+
         groups = dict(s["part_context"])
         for raw in s["active"]:
             q = Query.model_validate(raw)
             rows = {cid: row for cid, row in s["selected"].items() if q.query_id in row["matches"]}
             records = optimize(store, rows, q.query, [], llm, budget)
-            records.sort(
-                key=lambda r: min(
-                    (
-                        a["matches"][q.query_id]["rerank"]
-                        for a in r["anchors"].values()
-                        if q.query_id in a["matches"]
-                    ),
-                    default=99,
-                )
-            )
             key = q.query_id.removeprefix("retry-")
+            if key != q.query_id:
+                records.sort(
+                    key=lambda r: min(
+                        (
+                            a["matches"][q.query_id]["rerank"]
+                            for a in r["anchors"].values()
+                            if q.query_id in a["matches"]
+                        ),
+                        default=99,
+                    )
+                )
             existing = groups.get(key, [])
             # New retry passages go first: trimming removes from the end.
             merged = [*records, *existing] if key != q.query_id else [*existing, *records]
             groups[key] = list({r["id"]: r for r in merged}.values())
-        all_rows = interleave(groups)
+        # Interleave only when a local fallback may cut the tail of a cloud-sized prompt.
+        order = interleave if budget is not cfg or s["retry_count"] else concatenate
+        all_rows = order(groups)
         if s["complex_path"] or s["retry_count"]:
             # Bound the combined prompt while retaining the best passage for each part first.
             def fits(rows):
@@ -362,7 +395,7 @@ def build_nodes(cfg, chapters, name, client, store, model, llm, ranker, auxiliar
                 largest = max(choices, key=lambda key: len(removable[key]))
                 index = removable[largest][-1]
                 groups[largest] = groups[largest][:index] + groups[largest][index + 1 :]
-                all_rows = interleave(groups)
+                all_rows = order(groups)
         return dict(part_context=groups, context=all_rows)
 
     def assess(s):

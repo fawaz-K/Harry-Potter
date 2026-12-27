@@ -9,7 +9,6 @@ from time import perf_counter
 from qdrant_client import models as m
 
 from .performance import add, record, timed
-from .query import role_score
 from .tracing import current, passages, stage
 
 BRANCHES = ("dense", "sparse", "colbert")
@@ -215,7 +214,7 @@ def retrieve(
     return results, timings
 
 
-def rerank(candidates, queries, encoder, k=5, *, cfg=None, full=False, diverse=False, focus=""):
+def rerank(candidates, queries, encoder, k=5, *, cfg=None, full=False):
     rows = [
         (q, cid, item["child"]["original_text"])
         for q in queries
@@ -280,29 +279,6 @@ def rerank(candidates, queries, encoder, k=5, *, cfg=None, full=False, diverse=F
     for q in queries:
         ids = [cid for query, cid, _ in rows if query.query_id == q.query_id]
         ids.sort(key=lambda cid: -candidates[cid]["matches"][q.query_id]["score"])
-        if diverse and not q.filters.book_ids and ids:
-            # Retain the two strongest hits and prefer relevant evidence from other volumes.
-            keep = ids[:2]
-            seen = {candidates[cid]["child"]["book_id"] for cid in keep}
-            best_score = candidates[ids[0]]["matches"][q.query_id]["score"]
-            for cid in ids[2:]:
-                book = candidates[cid]["child"]["book_id"]
-                if (
-                    book not in seen
-                    and candidates[cid]["matches"][q.query_id]["score"] >= best_score * 0.5
-                ):
-                    seen.add(book)
-                    keep.append(cid)
-            ids = keep + [cid for cid in ids if cid not in keep]
-        if focus and k >= 3:
-            # Reserve up to two distinct biographical anchors within this query's scope.
-            roles = {
-                cid: role_score(focus, candidates[cid]["child"]["original_text"]) for cid in ids
-            }
-            priority = sorted((cid for cid in ids if roles[cid] >= 3), key=lambda cid: -roles[cid])[
-                :2
-            ]
-            ids = priority + [cid for cid in ids if cid not in priority]
         lexical = [
             cid for cid in ids if candidates[cid]["matches"][q.query_id].get("lexical", 100) <= 2
         ]
@@ -310,10 +286,6 @@ def rerank(candidates, queries, encoder, k=5, *, cfg=None, full=False, diverse=F
             lexical.sort(key=lambda cid: candidates[cid]["matches"][q.query_id]["lexical"])
             top = ids[:2] + lexical
             ids = list(dict.fromkeys(top + ids))
-        if diverse and len(queries) > 1 and k >= 3:
-            from .facets import prioritize
-
-            ids = prioritize(ids, candidates, q, focus)
         if len(q.filters.book_ids) > 1 and len(q.filters.book_ids) <= k:
             # Reserve the best available hit per requested book, then fill
             # remaining places by score. Preserve score order within the result.
