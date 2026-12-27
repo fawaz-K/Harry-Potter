@@ -100,15 +100,21 @@ class Assistant:
             from .routing import Auxiliary
 
             auxiliary = Auxiliary(cfg, llm, name)
+            reasons = auxiliary.indexes.reasons
+            if trace := current.get():
+                trace.unavailable = reasons
             if cfg.strategy == "auto":
                 unavailable = [k for k, v in auxiliary.indexes.ids.items() if not v]
                 if unavailable:
-                    log.warning("Skipping unpublished automatic branches: %s", unavailable)
+                    log.warning("Skipping automatic branches: %s", reasons)
                     cfg = cfg.model_copy(update={k + "_enabled": False for k in unavailable})
                     auxiliary.cfg = cfg
             elif not all(auxiliary.indexes.ids.values()):
                 missing = next(k for k, v in auxiliary.indexes.ids.items() if not v)
-                raise ValueError(f"No compatible {missing} index. Run hp-rag index {missing}.")
+                raise ValueError(
+                    f"No compatible {missing} index. Run hp-rag index {missing}. "
+                    f"Reason: {reasons[missing]}"
+                )
 
         self.exclusive = cfg.gpu_policy == "exclusive" and cfg.release_models
         if (

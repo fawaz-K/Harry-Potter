@@ -89,6 +89,7 @@ class Trace:
         self.elapsed = defaultdict(float)
         self.strategies = set()
         self.window = None
+        self.unavailable = {}
         self.seen = set()
         self.first = None
         self.prompt_tokens = None
@@ -154,9 +155,12 @@ class Trace:
                 if kind not in self.routes:
                     self.skip(
                         kind,
-                        "Disabled"
-                        if not getattr(cfg, kind + "_enabled")
-                        else "No matching routing cue",
+                        self.unavailable.get(kind)
+                        or (
+                            "Disabled"
+                            if not getattr(cfg, kind + "_enabled")
+                            else "No matching routing cue"
+                        ),
                     )
         if label == "optimize":
             self.prompt_tokens = self.window = None

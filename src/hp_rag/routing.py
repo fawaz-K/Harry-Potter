@@ -56,14 +56,18 @@ class Snapshots(dict):
         self.cfg, self.llm, self.name = cfg, llm, name
         self.lock = Lock()
         self.ids = {}
+        self.reasons = {}
         for kind in ("raptor", "graph"):
             if not getattr(cfg, kind + "_enabled"):
                 continue
             try:
                 self.ids[kind] = active_id(cfg, llm, kind, name)
+                if not self.ids[kind]:
+                    self.reasons[kind] = "No published index matches these settings"
             except (ConnectionError, RuntimeError, ValueError) as exc:
                 log.warning("Skipping unavailable %s index (%s)", kind, type(exc).__name__)
                 self.ids[kind] = None
+                self.reasons[kind] = str(exc)
 
     def __missing__(self, kind):
         with self.lock:

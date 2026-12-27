@@ -1,5 +1,7 @@
 """Regressions for the repository audit."""
 
+import sqlite3
+from contextlib import closing
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -14,7 +16,7 @@ from hp_rag.generation import Answer
 from hp_rag.groq_provider import GroqModel
 from hp_rag.optimized import Bundle, Support, Verdicts
 from hp_rag.performance import stage_name, stats
-from hp_rag.providers import Providers
+from hp_rag.providers import LocalError, Ollama, Providers
 from hp_rag.query import Query, Scope
 from hp_rag.retrieval import lexical_ids
 from hp_rag.tracing import Trace
@@ -286,3 +288,39 @@ def test_answering_provider_is_recorded(tmp_path, monkeypatch):
         stage_name.reset(stage)
         stats.reset(token)
     assert data["answered_by"] == "nvidia"
+
+
+def test_index_stays_readable_while_ollama_is_stopped(tmp_path, monkeypatch):
+    cfg = Settings(_env_file=None, root=tmp_path, llm_provider="qwen")
+    llm = Providers(cfg)
+    up = True
+
+    def identity(self):
+        if not up:
+            raise LocalError("Ollama tags failed")
+        return ("qwen3.5:4b-q4_K_M", "abc", "0.40.26")
+
+    monkeypatch.setattr(Ollama, "identity", property(identity))
+    with pytest.raises(LocalError):
+        up = False
+        list(indexes.read_keys(cfg, llm, "raptor", "build"))
+    up = True
+    keys = list(indexes.read_keys(cfg, llm, "raptor", "build"))
+    up = False
+    assert list(indexes.read_keys(cfg, llm, "raptor", "build")) == keys
+    cfg.qwen_model = cfg.ollama_model = "qwen3.5:9b-q4_K_M"
+    with pytest.raises(LocalError):
+        list(indexes.read_keys(cfg, Providers(cfg), "raptor", "build"))
+
+
+def test_builder_reuses_checkpoints_from_earlier_patch_releases(tmp_path):
+    def meta(version):
+        return dict(models=dict(raptor=("qwen3.5:4b-q4_K_M", "abc", version)))
+
+    with closing(sqlite3.connect(tmp_path / "aux.sqlite")) as db:
+        db.execute("CREATE TABLE work(id TEXT PRIMARY KEY,body TEXT,checksum TEXT)")
+        cfg = Settings(_env_file=None, root=tmp_path)
+        indexes.Build(db, cfg, None, None, meta("0.40.22")).cached(["raptor", "x"], lambda: "old")
+        job = indexes.Build(db, cfg, None, None, meta("0.40.26"))
+        assert job.cached(["raptor", "x"], lambda: pytest.fail("recomputed")) == "old"
+        assert job.previous_hits == {"0.40.22": 1}

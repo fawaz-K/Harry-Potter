@@ -527,7 +527,7 @@ GraphRAG published on December 21, 2026 at 22:25 local time. Both full snapshots
 
 The opening-passage audit matched all six labeled entities and two of four labeled relationships. Both returned links were correct. This single passage cannot establish corpus-wide recall. The published graph contains separate Sirius and Sirius Black records and lacks a direct Harry–Sirius relationship.
 
-During this build Ollama upgraded from 0.40.22 to 0.40.25. For `qwen3.5:4b-q4_K_M` only, the newer runtime can read the older RAPTOR snapshot and reuse graph extractions when all other signature fields match, including the exact model digest. Current records take precedence. Reused extractions retain their original keys and the published graph records their previous runtime and count. Community reports use the current runtime. A mixed-runtime run may differ from a clean rebuild. On `0.40.26`, snapshots published on `0.40.25` remain readable when the model digest matches.
+During this build Ollama upgraded from 0.40.22 to 0.40.25. For `qwen3.5:4b-q4_K_M` only, the newer runtime can read the older RAPTOR snapshot and reuse graph extractions when all other signature fields match, including the exact model digest. Current records take precedence. Reused extractions retain their original keys and the published graph records their previous runtime and count. Community reports use the current runtime. A mixed-runtime run may differ from a clean rebuild. On `0.40.26`, snapshots published on `0.40.25` remain readable and a rebuild reuses earlier checkpoints when the model digest matches. A saved copy of that identity (`data/identity-*.json`) lets published indexes be read while Ollama is stopped.
 
 ## Interactive Qwen 3.5 9B on Colab
 
