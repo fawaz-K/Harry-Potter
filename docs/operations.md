@@ -77,7 +77,7 @@ Each SSE data record is one JSON object. Ignore keepalive comments. [Tracing](..
 
 Streams begin with `pipeline_started`. Stages emit `stage_started`, `stage_completed`, `stage_skipped` or `stage_failed`. Search emits `query_started`, `query_results` and `retrieval_results`. Each `answer_token` carries the decoded draft so far. Only consume the terminal `pipeline_completed` result as final. Check `verified`, `insufficient_evidence` and `sources`. A `pipeline_failed` event reports a safe error and failure stage.
 
-The [React Flow canvas](../web/src/Workflow.tsx) uses these events for node colors and moving arrows. Qdrant runs dense, sparse and ColBERT prefetches with RRF in one native call per query. They share one measured state. The API reports fused counts and scores, with no separate prefetch counts or timings. After encoding, auxiliary lookups can overlap Qdrant. The diagram shows their fusion into original passages after native results arrive. Use the lookup timers in the performance record to measure work that ran in parallel. The inspector retains repeated attempts. Retrieval includes encoding and model release. First-token time starts at generation and ends at the first decoded answer text.
+The [React Flow canvas](../web/src/Workflow.tsx) uses these events for node colors and moving arrows. Qdrant runs dense and sparse prefetches (plus ColBERT when `COLBERT_ENABLED=true`) with RRF in one native call per query. They share one measured state. The API reports fused counts and scores, with no separate prefetch counts or timings. After encoding, auxiliary lookups can overlap Qdrant. The diagram shows their fusion into original passages after native results arrive. Use the lookup timers in the performance record to measure work that ran in parallel. The inspector retains repeated attempts. Retrieval includes encoding and model release. First-token time starts at generation and ends at the first decoded answer text.
 
 ### Dashboard checks
 
@@ -91,21 +91,7 @@ npm --prefix web test
 
 Set `TRACE` to a comma-separated list of private SSE files from verified Qwen requests to test citation expansion, earlier traces and history without new inference. Paths are relative to `web/`. Unset the test variables when finished. Keep captures outside Git. They contain questions and private source text.
 
-The Python suite passed 59 tests with four optional integration skips. Ruff, pip dependency checks and the production frontend build passed. Tests include isolation, skipped stages, overlapping native searches, retries, safe failures and unexpected worker exit. All three Chrome tests passed. One submitted a live Qwen question with all branches enabled and checked the active reranking edge. The other two covered model and strategy selection, mobile switching, theme, workflow controls, stage details, archived turns and source expansion using recorded local responses.
-
-These live HTTP checks used offline local Qwen, real CPU BGE models, the published seven-book hybrid index and 14-child auxiliary pilot. The times are individual observations during development with different batch sizes and background load. They are unsuitable for comparing strategies. “Verified” means the existing evidence checks accepted the answer.
-
-| Question or topic | Searches | Total | Outcome |
-|---|---|---:|---|
-| Greeting | None | 5.0 s | Direct response. Retrieval and generation skipped. |
-| Dursleys' address in book 1 | Hybrid | 148.4 s | Verified. Book 1, chapter 1. Fourteen draft updates. |
-| “What street did they live on?” in the same thread | Hybrid | 79.7 s | Verified. Privet Drive. The rewrite was broader than necessary. |
-| Mrs. Potter's relationship to Mrs. Dursley | Hybrid + GraphRAG | 76.9 s | Verified. The graph returned a family edge. |
-| Summary of the Dursleys' attitude at the start of book 1 | Hybrid + RAPTOR | 78.3 s | Verified. Two level-one summary matches led to original passages. |
-| Arrest and occupation in book 4, chapter 1 | Hybrid + GraphRAG | 115.8 s | Verified. Two overlapping subqueries each returned 26 hits. The answer identified Frank Bryce and his job. |
-| Compare the openings of books 1 and 5 and identify the shared street | Hybrid + RAPTOR + GraphRAG | 292.6 s | Abstained after one corrective search. Both books reached context, but the evidence check still failed. Generation and verification were skipped. |
-
-The first four searches used the initial in-process adapter. After observing retained memory over repeated turns, the web adapter moved inference into a process per turn. The multi-hop and cross-book checks used this isolation. Live cloud calls were excluded. Auxiliary coverage remains limited to the published sample.
+Dated test results are in [history.md](history.md#dashboard-checks).
 
 ## First-time setup
 
@@ -346,7 +332,7 @@ With the supported omnibus and default settings, the index covers **7 books, 199
 ### Answering a question
 
 1. **Understand the request.** One [planning call](../src/hp_rag/optimized.py) resolves follow-ups, keeps explicit book and chapter limits and splits complex questions into up to four searches. It asks for clarification when the request is ambiguous.
-2. **Find relevant passages.** [Qdrant](../src/hp_rag/retrieval.py) searches for meaning, important terms and close token matches using dense, sparse and ColBERT search together. Each contributes up to 50 hits. Reciprocal rank fusion combines their rankings into up to 30 candidates per search.
+2. **Find relevant passages.** [Qdrant](../src/hp_rag/retrieval.py) searches for meaning and important terms using dense and sparse search together. ColBERT token matching joins only with `COLBERT_ENABLED=true`. Each contributes up to 50 hits. Reciprocal rank fusion combines their rankings into up to 30 candidates per search.
 3. **Rerank the matches.** Local BGE-Reranker-v2-M3 reads each question and candidate together, then selects up to five children per search.
 4. **Recover the surrounding scene.** The [context builder](../src/hp_rag/context.py) loads parents, merges overlaps and tries full passages, neighboring sentences and finally complete child anchors in round-robin rank order. It logs dropped anchors. The budget includes the answer. Cloud-only runs default to 16,384 tokens. Gemini uses a conservative local estimate. OpenAI uses `tiktoken` locally after its first vocabulary download. Ollama uses a conservative English estimate, requests no truncation and checks measured prompt usage. Oversized requests or incomplete generations fail explicitly.
 5. **Answer and verify.** Simple answers are checked for valid passage IDs and then against exact quotes from the cited passages. A rejected simple answer is searched once more. Complex questions produce statements that are verified jointly against quotes from the cited passages. Missing parts get at most one changed search, then the assistant reports what it could not verify.
@@ -585,3 +571,18 @@ Skip A. In section B, enable `upload_books` only if you intend to transfer the s
 This lightweight mode differs from the desktop pipeline. It omits BGE retrieval, reranking, RAPTOR, GraphRAG, conversation state and claim verification. Porting those stages would require compatible model environments and rebuilding or transferring the indexes. The desktop model extras pin Transformers 4.51.3, so keep them separate from the notebook's Qwen runtime.
 
 Free Colab is an interactive option. [Google's Colab FAQ](https://research.google.com/colaboratory/faq.html) describes GPU availability, session expiry and restrictions on distributed workers and replacing the notebook interface with a web UI. The dashboard keeps its configured provider and does not automatically fail over.
+
+## Troubleshooting
+
+| Symptom | What to do |
+|---|---|
+| PowerShell says `hp-rag` is unrecognized | Activate the virtual environment in this PowerShell window with `. .\.venv\Scripts\Activate.ps1`, or use `.\.venv\Scripts\hp-rag.exe` directly. If that file is missing, reinstall the project in the virtual environment as described in step 1. |
+| Qdrant is unreachable | Start your container or native server and check `QDRANT_URL` in `.env`. If startup reports a port conflict, check what is listening on port 6333. |
+| Native Qdrant fails to create a collection with Windows error 3 | Try the Docker setup or use a shorter checkout path for the native server's data directory. |
+| The index is missing or incomplete | Run `hp-rag status` to check chapter progress. With Qdrant running, use `hp-rag inspect` to verify the published passages against the corpus. |
+| Replies take a long time | Inspect stage timings. Releasing BGE saves memory but adds load time. Reduce batch size if paging, or increase `SECONDS` for slow CPU turns. |
+| Ollama fails or reports partial GPU | Check `ollama list`, `ollama ps` and other GPU workloads. Keep BGE on CPU and use the 4,096-token cap. |
+| No compatible auxiliary snapshot | Match sample, model, server and build settings. Resume indexing or explicitly disable the affected branch. |
+| Prompt too large | Narrow the question or start a new thread. A smaller output reserve can help if the answer will fit. |
+| PyTorch access violation under memory pressure | Avoid running real-model tests concurrently with indexing. Release the encoder before reranking and use separate test processes with `BATCH=2`. |
+| The API returns HTTP 401, 403 or a quota error | Check the selected provider's key, model access and account quota. Check the local `RPM` and `DAILY_LIMIT` settings if the account has quota available. |

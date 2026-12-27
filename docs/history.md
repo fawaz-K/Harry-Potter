@@ -105,3 +105,21 @@ All four local configurations used the same three dev questions about book 1. Th
 Reranked MRR@5 was 0.611 and nDCG@5 was 0.710 across all arms. The same three answers appeared in every arm. Manual comparison to the edition references and original cited passages found all three relevant and correct on the requested facts, with no unsupported answer identified. This small manual check cannot establish a general hallucination rate. Mean citation precision against labeled spans was 0.833 because the summary included a second citation outside its narrow gold span. At least half of a gold span must overlap a retrieved passage for a hit. **No downstream advantage was demonstrated.** Opening-scene selection and only three distinct questions limit any inference about broader themes or multi-hop reasoning.
 
 For full comparison use `INDEX_SAMPLE=0` after both indexes publish, remove the pilot overrides and run `hp-rag --offline benchmark evaluation/edition.json --split dev` and repeat with `--split test`. The edition file includes 19 questions covering factual, relationship, follow-up, multi-hop, comparative, thematic, summary and negative cases. Run A requires explicit selection of a cloud provider, credentials, online mode and `--experiments A`. It was not run. The existing optional `evaluate` command uses RAGAS with the evaluation provider. Prefer independent review and edition labels when judging the generating model. Private manifests, event timings, answers and metrics live under `data/runs`. Run `python -m pytest -q` and `python -m ruff check src tests scripts` in the test environment. For live tests set `HP_REAL_MODELS=1` and point `HP_TEST_SERVER` to a separate empty Qdrant 1.17.0 instance.
+
+## Dashboard checks
+
+The Python suite passed 59 tests with four optional integration skips. Ruff, pip dependency checks and the production frontend build passed. Tests include isolation, skipped stages, overlapping native searches, retries, safe failures and unexpected worker exit. All three Chrome tests passed. One submitted a live Qwen question with all branches enabled and checked the active reranking edge. The other two covered model and strategy selection, mobile switching, theme, workflow controls, stage details, archived turns and source expansion using recorded local responses.
+
+These live HTTP checks used offline local Qwen, real CPU BGE models, the published seven-book hybrid index and 14-child auxiliary pilot. The times are individual observations during development with different batch sizes and background load. They are unsuitable for comparing strategies. “Verified” means the existing evidence checks accepted the answer.
+
+| Question or topic | Searches | Total | Outcome |
+|---|---|---:|---|
+| Greeting | None | 5.0 s | Direct response. Retrieval and generation skipped. |
+| Dursleys' address in book 1 | Hybrid | 148.4 s | Verified. Book 1, chapter 1. Fourteen draft updates. |
+| “What street did they live on?” in the same thread | Hybrid | 79.7 s | Verified. Privet Drive. The rewrite was broader than necessary. |
+| Mrs. Potter's relationship to Mrs. Dursley | Hybrid + GraphRAG | 76.9 s | Verified. The graph returned a family edge. |
+| Summary of the Dursleys' attitude at the start of book 1 | Hybrid + RAPTOR | 78.3 s | Verified. Two level-one summary matches led to original passages. |
+| Arrest and occupation in book 4, chapter 1 | Hybrid + GraphRAG | 115.8 s | Verified. Two overlapping subqueries each returned 26 hits. The answer identified Frank Bryce and his job. |
+| Compare the openings of books 1 and 5 and identify the shared street | Hybrid + RAPTOR + GraphRAG | 292.6 s | Abstained after one corrective search. Both books reached context, but the evidence check still failed. Generation and verification were skipped. |
+
+The first four searches used the initial in-process adapter. After observing retained memory over repeated turns, the web adapter moved inference into a process per turn. The multi-hop and cross-book checks used this isolation. Live cloud calls were excluded. Auxiliary coverage remains limited to the published sample.
