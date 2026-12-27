@@ -556,7 +556,9 @@ citations and claims of repeated events without evidence of repetition. Use only
                 )
 
             def normalized(text):
-                return " ".join(text.translate(str.maketrans("‘’“”", "''\"\"")).split())
+                # Models recapitalize quoted fragments, so case is not evidence of fabrication.
+                text = text.translate(str.maketrans("‘’“”", "''\"\""))
+                return " ".join(text.casefold().split())
 
             for c, supported, reason, quotes in zip(
                 valid, verdict.supported, verdict.reasons, verdict.quotes, strict=True

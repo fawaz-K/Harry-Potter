@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 
+import pytest
 from test_workflow import Mock, create
 
 from hp_rag.generation import Answer
@@ -172,6 +173,41 @@ def test_manual_retrieval_modes_override_intent():
     assert planned_routes(cfg, "fact") == ["hybrid"]
     assert planned_routes(cfg, "theme") == ["hybrid", "raptor"]
     assert planned_routes(cfg, "multihop") == ["hybrid"]
+
+
+@pytest.mark.parametrize(
+    ("quote", "accepted"),
+    [("the hottest day was ending.", 1), ("The coldest day was ending.", 0)],
+)
+def test_quote_match_ignores_case_only(quote, accepted):
+    from hp_rag.optimized import build_nodes
+
+    class Judge:
+        def ask(self, instruction, data, schema, **kwargs):
+            return Verdicts(supported=[True], reasons=["ok"], quotes=[[quote]])
+
+    nodes, _, _ = build_nodes(
+        SimpleNamespace(output_tokens=1024),
+        [],
+        "test",
+        None,
+        None,
+        None,
+        Judge(),
+        None,
+        None,
+        SimpleNamespace(vector_name="test"),
+    )
+    state = dict(
+        complex_path=True,
+        context=[dict(id="E1", text="The hottest day was ending.")],
+        part_context={"1": [{"id": "E1"}]},
+        analysis=dict(retrieval_queries=[dict(query_id="1", query="When?")]),
+        claims=[dict(part=1, text="A hot day ended.", citations=["E1"])],
+        accepted=[],
+        assessments={},
+    )
+    assert len(nodes["verify"](state)["accepted"]) == accepted
 
 
 def test_joint_passage_claim_verification():
