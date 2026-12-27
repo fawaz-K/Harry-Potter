@@ -94,7 +94,10 @@ def aggregate(rows):
     if not rows:
         return {}
     numeric = {
-        k for row in rows for k, v in row.items() if isinstance(v, (int, float)) and k != "id"
+        k
+        for row in rows
+        for k, v in row.items()
+        if isinstance(v, (int, float)) and k not in {"id", "started_at", "finished_at"}
     }
     stats = {k: float(np.mean([row[k] for row in rows if k in row])) for k in numeric}
     for key in ("seconds", "dense_seconds", "sparse_seconds", "colbert_seconds", "hybrid_seconds"):
@@ -118,7 +121,9 @@ def judges(llm, bge):
                 str(prompt),
                 response_model,
                 flash=True,
-                limit=4096,
+                limit=min(4096, llm.cfg.output_tokens)
+                if hasattr(llm, "cfg") and llm.cfg.local
+                else 4096,
             )
 
         async def agenerate(self, prompt, response_model, **kwargs):

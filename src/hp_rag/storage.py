@@ -30,17 +30,24 @@ class Store:
         return json.loads(row[0])
 
 
-def create(client, name):
+def create(client, name, *, variant="fp32", source=None):
+    if variant != "fp32" and (
+        variant not in ("fp16", "colbert16") or not source or name != source + "__" + variant
+    ):
+        raise ValueError("Invalid experimental target")
     if not client.collection_exists(name):
         client.create_collection(
             collection_name=name,
+            **({"metadata": {"hp_source": source, "hp_variant": variant}} if source else {}),
             vectors_config={
                 "dense": m.VectorParams(
+                    datatype=m.Datatype.FLOAT16 if variant == "fp16" else None,
                     size=1024,
                     distance=m.Distance.COSINE,
                     hnsw_config=m.HnswConfigDiff(m=16, ef_construct=100),
                 ),
                 "colbert": m.VectorParams(
+                    datatype=m.Datatype.FLOAT16 if variant != "fp32" else None,
                     size=1024,
                     distance=m.Distance.COSINE,
                     on_disk=True,

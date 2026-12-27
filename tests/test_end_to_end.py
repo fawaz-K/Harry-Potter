@@ -19,7 +19,7 @@ from hp_rag.storage import Store, ingest
     reason="real model + server test",
 )
 def test_live_local_path(tmp_path, monkeypatch):
-    cfg = Settings(root=tmp_path, gemini_enabled=False)
+    cfg = Settings(root=tmp_path, gemini_enabled=False, release_models=True)
     client = QdrantClient(url=os.environ["HP_TEST_SERVER"])
     model = BGE(cfg)
     store = Store(tmp_path)

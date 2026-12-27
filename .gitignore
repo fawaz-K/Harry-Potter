@@ -20,3 +20,7 @@ __pycache__/
 .*_cache/
 build/
 dist/
+node_modules/
+test-results/
+evaluation/retrieval-inspection-*.json
+notebooks/HP-engine.zip

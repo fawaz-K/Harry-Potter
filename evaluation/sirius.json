@@ -1,0 +1,195 @@
+{
+  "version": "99c5c73acd81f7f561816d2ca4ef87d619874b68ee083de9845229a4cdac9a04",
+  "questions": [
+    {
+      "id": 102,
+      "split": "dev",
+      "type": "identity",
+      "question": "Who is Sirius Black?",
+      "reference": "Sirius Black is Harry Potter's godfather.",
+      "books": [],
+      "chapters": [],
+      "domain": "in_domain",
+      "history": [],
+      "spans": [
+        {
+          "source_id": "b3:c22",
+          "start": 25847,
+          "end": 25980
+        }
+      ]
+    },
+    {
+      "id": 202,
+      "type": "relationship",
+      "split": "dev",
+      "question": "What is the relationship between Sirius Black and Harry Potter, and why is Sirius important to Harry?",
+      "reference": "Godfather and intended guardian. Sirius offers Harry a home away from the Dursleys.",
+      "books": [],
+      "chapters": [],
+      "domain": "in_domain",
+      "history": [],
+      "spans": [
+        {
+          "source_id": "b3:c20",
+          "start": 1007,
+          "end": 1250
+        },
+        {
+          "source_id": "b3:c20",
+          "start": 1310,
+          "end": 1510
+        },
+        {
+          "source_id": "b4:c2",
+          "start": 12205,
+          "end": 12480
+        }
+      ]
+    },
+    {
+      "id": 203,
+      "type": "profile",
+      "split": "dev",
+      "question": "Tell me about Sirius Black. Who is he, what is his background, and how did his actions affect Harry Potter and the overall story throughout the series?",
+      "reference": "Harry's godfather and friend of his parents. He suggested Pettigrew as Secret Keeper, was wrongly imprisoned, offered Harry a home and later died in the Ministry battle. Accept other grounded consequences.",
+      "books": [],
+      "chapters": [],
+      "domain": "in_domain",
+      "history": [],
+      "spans": [
+        {
+          "source_id": "b3:c20",
+          "start": 1007,
+          "end": 1250
+        },
+        {
+          "source_id": "b3:c19",
+          "start": 17305,
+          "end": 17465
+        },
+        {
+          "source_id": "b4:c2",
+          "start": 11615,
+          "end": 12030
+        },
+        {
+          "source_id": "b4:c2",
+          "start": 12205,
+          "end": 12480
+        },
+        {
+          "source_id": "b5:c35",
+          "start": 43300,
+          "end": 43710
+        }
+      ]
+    },
+    {
+      "id": 204,
+      "type": "misconception",
+      "split": "dev",
+      "question": "Was Sirius Black actually responsible for betraying Harry Potter's parents and murdering Peter Pettigrew? Explain what really happened.",
+      "reference": "No. Peter was the actual Secret Keeper, betrayed the Potters, framed Sirius and survived.",
+      "books": [],
+      "chapters": [],
+      "domain": "in_domain",
+      "history": [],
+      "spans": [
+        {
+          "source_id": "b3:c19",
+          "start": 17305,
+          "end": 17465
+        },
+        {
+          "source_id": "b4:c2",
+          "start": 11615,
+          "end": 12030
+        },
+        {
+          "source_id": "b4:c2",
+          "start": 12205,
+          "end": 12480
+        }
+      ]
+    },
+    {
+      "id": 205,
+      "type": "character_arc",
+      "split": "dev",
+      "question": "How does Harry Potter's understanding of Sirius Black change throughout the series, and what causes these changes?",
+      "reference": "From believing Sirius betrayed his parents to learning the truth about Peter, trusting Sirius as his godfather and grieving his death.",
+      "books": [],
+      "chapters": [],
+      "domain": "in_domain",
+      "history": [],
+      "spans": [
+        {
+          "source_id": "b3:c21",
+          "start": 8780,
+          "end": 8890
+        },
+        {
+          "source_id": "b3:c19",
+          "start": 17305,
+          "end": 17465
+        },
+        {
+          "source_id": "b3:c20",
+          "start": 1007,
+          "end": 1250
+        },
+        {
+          "source_id": "b3:c20",
+          "start": 1310,
+          "end": 1510
+        },
+        {
+          "source_id": "b5:c35",
+          "start": 43300,
+          "end": 43710
+        }
+      ]
+    },
+    {
+      "id": 206,
+      "type": "consequence",
+      "split": "dev",
+      "question": "How did the decision to change the Secret Keeper contribute to the events of the Harry Potter series?",
+      "reference": "Sirius suggested Pettigrew. Peter divulged the secret, the Potters were killed and Sirius took the blame.",
+      "books": [],
+      "chapters": [],
+      "domain": "in_domain",
+      "history": [],
+      "spans": [
+        {
+          "source_id": "b3:c19",
+          "start": 17305,
+          "end": 17465
+        },
+        {
+          "source_id": "b3:c21",
+          "start": 8780,
+          "end": 8890
+        },
+        {
+          "source_id": "b4:c2",
+          "start": 11615,
+          "end": 12030
+        }
+      ]
+    },
+    {
+      "id": 207,
+      "type": "unsupported",
+      "split": "dev",
+      "question": "What was Sirius Black's favorite childhood meal?",
+      "reference": "No supported answer.",
+      "books": [],
+      "chapters": [],
+      "domain": "in_domain",
+      "history": [],
+      "spans": []
+    }
+  ]
+}

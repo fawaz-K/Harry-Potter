@@ -1,0 +1,19 @@
+{
+  "source_id": "b1:c1",
+  "start": 0,
+  "end": 1469,
+  "entities": [
+    ["Mr. Dursley", "character"],
+    ["Mrs. Dursley", "character"],
+    ["Dudley", "character"],
+    ["Mrs. Potter", "character"],
+    ["Grunnings", "organization"],
+    ["Privet Drive", "place"]
+  ],
+  "relationships": [
+    ["Mrs. Potter", "family", "Mrs. Dursley"],
+    ["Mr. Dursley", "works_for", "Grunnings"],
+    ["Mr. Dursley", "family", "Dudley"],
+    ["Mrs. Dursley", "family", "Dudley"]
+  ]
+}

@@ -59,6 +59,8 @@ class Client:
 
 
 def create(tmp_path, checkpoint=None, llm=None, interactive=False, **kw):
+    # Existing workflow tests exercise the preserved legacy graph.
+    kw.setdefault("pipeline_mode", "legacy")
     cfg = Settings(root=tmp_path, **kw)
     v, ch = load(fixture(tmp_path))
     store = Store(tmp_path)

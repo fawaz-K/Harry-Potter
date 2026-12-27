@@ -6,7 +6,7 @@ from functools import cached_property
 from pydantic import ValidationError
 
 from .config import digest
-from .gemini import RemoteModel, prompt
+from .gemini import ProviderConfigurationError, RemoteModel, prompt
 
 log = logging.getLogger(__name__)
 
@@ -39,7 +39,7 @@ class OpenAIModel(RemoteModel):
     def api_key(self):
         key = self.cfg.openai_api_key
         if not key or not key.get_secret_value().strip():
-            raise RuntimeError("Set OPENAI_API_KEY when LLM_PROVIDER=openai.")
+            raise ProviderConfigurationError("Set OPENAI_API_KEY when LLM_PROVIDER=openai.")
         return key.get_secret_value()
 
     @cached_property
@@ -52,6 +52,8 @@ class OpenAIModel(RemoteModel):
             return tiktoken.get_encoding("o200k_base")
 
     def connect(self):
+        if self.cfg.offline:
+            raise ConnectionError("Offline mode blocks OpenAI")
         if self.client is None:
             from openai import OpenAI
 
