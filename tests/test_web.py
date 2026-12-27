@@ -160,35 +160,6 @@ def test_safe_failure(tmp_path, local, monkeypatch):
     assert any(e["stage"] == "hybrid" and e["status"] == "failed" for e in events)
 
 
-def test_colab_retrieves_without_generation(tmp_path, local, monkeypatch):
-    from sample_books import fixture
-
-    fixture(tmp_path / "corpus")
-    monkeypatch.setenv("ROOT", str(tmp_path))
-    monkeypatch.setenv("OFFLINE", "false")
-    monkeypatch.setenv("LLM_PROVIDER", "gemini")
-    monkeypatch.setenv("TASK_PROVIDERS", '{"answer":"gemini"}')
-    monkeypatch.setattr(web, "open_assistant", lambda **kw: pytest.fail("Unexpected generation"))
-    body = dict(
-        question="Compare the opening settings of books 1 and 5.",
-        conversation_id=str(uuid4()),
-        provider="colab",
-    )
-    cfg = web.settings(web.Turn(**body))
-    assert cfg.offline and cfg.task_providers == {} and cfg.llm_provider == "qwen"
-    events = read_events(request(body))
-    assert events[-1]["event"] == "pipeline_completed"
-    assert not events[-1]["metadata"]["result"]["verified"]
-    assert [e["status"] for e in events if e["stage"] == "generate"] == ["skipped"]
-    rows = next(
-        e["metadata"]["passages"]
-        for e in events
-        if e["stage"] == "optimize" and e["status"] == "completed"
-    )
-    assert [row["source_id"] for row in rows] == ["b1:c1", "b5:c1"]
-    assert "test-only-private-value" not in str(events)
-
-
 def test_unexpected_worker_exit(local, monkeypatch):
     monkeypatch.setattr(web, "isolated_turn", lambda *args: None)
     events = read_events(

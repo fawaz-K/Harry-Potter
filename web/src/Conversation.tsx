@@ -7,8 +7,6 @@ import {
   BookOpen,
   ChevronDown,
   Clock3,
-  Copy,
-  Download,
   GitFork,
   History,
   LoaderCircle,
@@ -24,10 +22,6 @@ import {
   Square,
 } from 'lucide-react'
 import {
-  colabBatch,
-  colabText,
-  copyForColab,
-  downloadBatch,
   modes,
   seconds,
   strategyName,
@@ -429,16 +423,12 @@ function Speak({ text }: { text: string }) {
 function Reply({
   speech,
   turn,
-  copied,
-  onCopy,
   inspect,
   selected,
   retry,
 }: {
   speech?: boolean
   turn: Turn
-  copied: boolean
-  onCopy: (id: string) => void
   inspect: () => void
   selected: boolean
   retry: () => void
@@ -446,8 +436,6 @@ function Reply({
   const latest = turn.events.at(-1)
   const result = latest?.metadata.result
   const summary = latest?.metadata.summary
-  const batch = colabBatch(turn)
-  const [blocked, setBlocked] = useState(false)
   const error = turn.error || (result?.failure && result.answer)
   const stage = turn.events.findLast((e) => e.event === 'stage_started')?.stage
   return (
@@ -468,29 +456,6 @@ function Reply({
                 {error}
                 <button onClick={retry}>Edit question</button>
               </>
-            ) : result && turn.provider === 'colab' && batch ? (
-              <div aria-live="polite">
-                <strong>{copied ? 'Copied for Colab' : 'Ready for Colab'}</strong>
-                <p>
-                  {copied ? '' : 'Choose Copy for Colab below. '}
-                  Paste into the notebook’s “Paste to generate” box to run Qwen.
-                </p>
-                <details className="source">
-                  <summary>
-                    <BookOpen />
-                    Review {batch.evidence.length} excerpts
-                    <ChevronDown />
-                  </summary>
-                  {batch.evidence.map((row) => (
-                    <blockquote key={row.id}>
-                      <strong>
-                        {row.id} · {row.source}
-                      </strong>{' '}
-                      {row.text}
-                    </blockquote>
-                  ))}
-                </details>
-              </div>
             ) : result ? (
               <Markdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img']}>
                 {result.answer}
@@ -593,40 +558,6 @@ function Reply({
               </details>
             )}
             {speech && result?.verified && <Speak text={result.answer} />}
-            {batch && (
-              <button
-                onClick={async () => {
-                  const ok = await copyForColab(turn)
-                  setBlocked(!ok)
-                  onCopy(ok ? turn.id : '')
-                }}
-                title="Copy just this question and its excerpts. Paste in Colab to generate."
-              >
-                <Copy /> {copied ? 'Copy again' : 'Copy for Colab'}
-              </button>
-            )}
-            {copied && turn.provider !== 'colab' && (
-              <span role="status">Copied. Paste in Colab.</span>
-            )}
-            {blocked && batch && !copied && (
-              <label>
-                Clipboard blocked. Select this text and press Ctrl+C.
-                <textarea
-                  aria-label="Colab transfer text"
-                  readOnly
-                  onFocus={(e) => e.target.select()}
-                  value={colabText(batch)}
-                />
-              </label>
-            )}
-            {batch && (
-              <button
-                onClick={() => downloadBatch(batch, turn.id)}
-                title={`Save this question and ${batch.evidence.length} excerpts locally. Review the JSON before choosing it in the Colab upload cell.`}
-              >
-                <Download /> Colab JSON
-              </button>
-            )}
             {turn.events.length > 0 && (
               <button className={selected ? 'accent' : ''} onClick={inspect}>
                 <Workflow /> {selected ? 'Viewing trace' : 'View trace'}
@@ -640,8 +571,6 @@ function Reply({
 }
 
 type Props = {
-  copied: string
-  onCopy: (id: string) => void
   turns: Turn[]
   speech?: boolean
   busy: boolean
@@ -655,8 +584,6 @@ type Props = {
   notice?: string
 }
 export function Conversation({
-  copied,
-  onCopy,
   turns,
   speech,
   busy,
@@ -705,8 +632,6 @@ export function Conversation({
           turns.map((t) => (
             <Reply
               speech={speech}
-              copied={copied === t.id}
-              onCopy={onCopy}
               key={t.id}
               turn={t}
               selected={t.id === selected}

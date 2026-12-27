@@ -1,6 +1,6 @@
 # Operations guide
 
-Detailed setup, web API, auxiliary indexes, performance, storage and Colab notes. Start with the [README](../README.md). Current pipeline defaults are in [pipeline.md](pipeline.md). Dated measurements are in [history.md](history.md).
+Detailed setup, web API, auxiliary indexes, performance and storage notes. Start with the [README](../README.md). Current pipeline defaults are in [pipeline.md](pipeline.md). Dated measurements are in [history.md](history.md).
 
 ## Web dashboard
 
@@ -500,49 +500,6 @@ GraphRAG published on December 21, 2026 at 22:25 local time. Both full snapshots
 The opening-passage audit matched all six labeled entities and two of four labeled relationships. Both returned links were correct. This single passage cannot establish corpus-wide recall. The published graph contains separate Sirius and Sirius Black records and lacks a direct Harry–Sirius relationship.
 
 During this build Ollama upgraded from 0.40.22 to 0.40.25. For `qwen3.5:4b-q4_K_M` only, the newer runtime can read the older RAPTOR snapshot and reuse graph extractions when all other signature fields match, including the exact model digest. Current records take precedence. Reused extractions retain their original keys and the published graph records their previous runtime and count. Community reports use the current runtime. A mixed-runtime run may differ from a clean rebuild. On `0.40.26`, snapshots published on `0.40.25` remain readable and a rebuild reuses earlier checkpoints when the model digest matches. A saved copy of that identity (`data/identity-*.json`) lets published indexes be read while Ollama is stopped.
-
-## Interactive Qwen 3.5 9B on Colab
-
-The full Colab notebook uses `notebooks/HP-engine.zip`, which git ignores. Build it with `python notebooks/full_colab/build.py`.
-
-Open the [T4 notebook](../notebooks/qwen_colab.ipynb) in Colab and select a GPU runtime. Run the setup cells through the clock demo once per session. They fetch the official weights, install bitsandbytes, load Qwen in NF4 with FP16 computation and define search and generation. Choose A or B below. No API key or Drive mount is needed.
-
-### A. Local search and Colab generation
-
-**No files needed.** Start the local dashboard with the command below and open [Free Colab](http://127.0.0.1:8792/).
-
-~~~powershell
-.\.venv-gpu\Scripts\python.exe scripts/fp16_web.py --colab --port 8792
-~~~
-
-Run the notebook setup and the section A paste cell once per GPU session. Ask a self-contained question in Free Colab mode. The PC retrieves passages without generating an answer or using a paid API. Keep the page focused until **Copied for Colab** appears. If you see **Ready for Colab**, click **Copy for Colab**. Click **Paste to generate** in the notebook and press Ctrl+V. Repeat for each question without rerunning the cell. Each paste sends the question and up to eight excerpts to Colab. Clipboard history may retain them. The answer appears in Colab and is not added to website history.
-
-The optional file fallback is disabled by default. To use it, enable `use_files` in section A.
-
-For an existing dashboard question, click **Colab JSON** under the reply once context is ready. This also works after a generation timeout and in saved conversations with context. It saves the original question and up to eight excerpts on your computer, alternating between books. It excludes chat history, credentials and traces. Use self-contained questions. The export does not stop an active request or send anything to Google.
-
-Review the file and run the upload cell in section A. Select one or more exports to process them sequentially. The notebook checks citation labels and warns about truncated drafts. Check factual support yourself. The local verifier does not run here. For opening settings, use numeric book IDs and include the start of each first chapter. The notebook checks that these openings are present.
-
-To skip local generation and Gemini calls altogether, use the retrieval-only command below. It requires the local CUDA models and the published Qdrant index.
-
-From the project root in PowerShell, run the following commands.
-
-~~~powershell
-powershell.exe -NoProfile -File scripts/start-local.ps1 -ReuseExisting
-.\.venv-gpu\Scripts\python.exe scripts/colab_evidence.py "Who is Gilderoy Lockhart, how did he become famous, what was the truth behind his accomplishments, and what ultimately happened to him?" --both --part "Who is Gilderoy Lockhart?" --part "How did Gilderoy Lockhart become famous?" --part "What was the truth behind Gilderoy Lockhart's accomplishments?" --part "What ultimately happened to Gilderoy Lockhart?"
-~~~
-
-For a simple question, pass only the quoted question. Hybrid is the default. Add `--both` for RAPTOR and GraphRAG as well. That mode uses local Ollama metadata for index compatibility without generating locally. Optional `--part` searches replace the single search, with up to four parts. Use `--book 2` to restrict all searches to one book.
-
-Review the export under `data/colab` and select it in section A. The model allows 7,680 prompt tokens and 256 generated tokens. Timing covers generation and decoding, excluding setup, search and transfer. Notebook outputs may persist.
-
-### B. Run search and generation in Colab
-
-Skip A. In section B, enable `upload_books` only if you intend to transfer the selected texts to Google. Select the desired `data/corpus/book-N.txt` files together. The notebook parses chapter headings, builds an in-memory SQLite FTS5 index and uses BM25 keyword search or explicit opening paragraphs. Edit and rerun the question cell. No local server, GPU or Ollama process is required after upload. A new session requires setup and another upload. Keep the notebook private and never select the project folder, databases or `.env`.
-
-This lightweight mode differs from the desktop pipeline. It omits BGE retrieval, reranking, RAPTOR, GraphRAG, conversation state and claim verification. Porting those stages would require compatible model environments and rebuilding or transferring the indexes. The desktop model extras pin Transformers 4.51.3, so keep them separate from the notebook's Qwen runtime.
-
-Free Colab is an interactive option. [Google's Colab FAQ](https://research.google.com/colaboratory/faq.html) describes GPU availability, session expiry and restrictions on distributed workers and replacing the notebook interface with a web UI. The dashboard keeps its configured provider and does not automatically fail over.
 
 ## Troubleshooting
 

@@ -1,4 +1,4 @@
-"""Launch the FP16 dashboard with offline Qwen, free Colab handoff or opt-in Gemini."""
+"""Launch the FP16 dashboard with offline Qwen or opt-in Gemini."""
 
 import argparse
 import json
@@ -14,9 +14,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="Verify imports and settings only")
     parser.add_argument("--port", type=int, default=8791)
-    profiles = parser.add_mutually_exclusive_group()
-    profiles.add_argument("--colab", action="store_true", help="Start in local retrieval-only mode")
-    profiles.add_argument(
+    parser.add_argument(
         "--gemini",
         action="store_true",
         help="Use Gemini for online queries with the published Qwen indexes",
@@ -64,14 +62,11 @@ def main():
             RAPTOR_ENABLED="true",
             GRAPH_ENABLED="true",
         )
-    if args.colab:
-        os.environ.update(RAPTOR_ENABLED="true", GRAPH_ENABLED="true")
     import uvicorn
 
     from hp_rag.web import Settings, app
 
     cfg = Settings()
-    app.state.colab_default = args.colab
     if args.gemini and not (
         cfg.gemini_enabled and cfg.gemini_api_key and cfg.gemini_api_key.get_secret_value().strip()
     ):
@@ -90,7 +85,7 @@ def main():
         "Storage",
         cfg.vector_storage,
         "Provider",
-        "colab" if args.colab else cfg.llm_provider,
+        cfg.llm_provider,
     )
     if args.check:
         return

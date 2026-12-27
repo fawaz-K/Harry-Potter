@@ -123,7 +123,6 @@ export function VoiceChat({
           const result = turn?.events.at(-1)?.metadata.result
           if (turn?.error || !result || result.failure)
             return turn?.error || result?.answer || 'The question could not be sent.'
-          if (turn?.provider === 'colab') return 'Voice chat needs a model that answers here.'
           setPhase('Speaking…')
           const reply = await fetch('/api/speech', {
             method: 'POST',

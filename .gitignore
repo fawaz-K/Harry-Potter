@@ -23,4 +23,3 @@ dist/
 node_modules/
 test-results/
 evaluation/retrieval-inspection-*.json
-notebooks/HP-engine.zip

@@ -572,7 +572,7 @@ function Canvas({
 }) {
   const [selected, select] = useState("");
   const events = turn?.events || empty;
-  const model = turn ? providers[turn.provider] + " · " + turn.model : profile;
+  const model = turn ? (providers[turn.provider] ?? turn.provider) + " · " + turn.model : profile;
   const { nodes, edges } = useMemo(
     () => diagram(events, model, select),
     [events, model],

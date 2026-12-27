@@ -1,5 +1,4 @@
 export const providers = {
-  colab: 'Free Colab',
   qwen: 'Local Qwen',
   ollama: 'Ollama',
   gemini: 'Google Gemini',
@@ -102,75 +101,6 @@ export type Turn = {
   error?: string
 }
 export type Conversation = { id: string; turns: Turn[] }
-
-// Reuse only the last prepared context. Never export the entire event stream or history.
-export function colabBatch(turn: Turn) {
-  const rows = turn.events.findLast((e) => e.stage === 'optimize' && e.status === 'completed')
-    ?.metadata.passages
-  if (!Array.isArray(rows) || !rows.length) return
-  // Context is grouped by source. Give each book a slot before repeating a book.
-  const groups = new Map<number, Source[]>()
-  for (const row of rows as Source[]) {
-    if (!row?.text || !row.book_id || !row.chapter_number) continue
-    if (!groups.has(row.book_id)) groups.set(row.book_id, [])
-    groups.get(row.book_id)!.push(row)
-  }
-  const evidence = []
-  while (groups.size && evidence.length < 8) {
-    for (const [book, group] of groups) {
-      const { chapter_number, start, end, text } = group.shift()!
-      evidence.push({
-        id: 'E' + (evidence.length + 1),
-        source: `b${book}:c${chapter_number}`,
-        start,
-        end,
-        text,
-      })
-      if (!group.length) groups.delete(book)
-      if (evidence.length === 8) break
-    }
-  }
-  if (evidence.length) return { question: turn.question, evidence }
-}
-
-export function downloadBatch(batch: NonNullable<ReturnType<typeof colabBatch>>, id: string) {
-  const link = document.createElement('a')
-  link.href = URL.createObjectURL(
-    new Blob([JSON.stringify(batch, null, 2)], { type: 'application/json' }),
-  )
-  link.download = `evidence-${id.slice(0, 8)}.json`
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
-}
-
-export function colabText(batch: NonNullable<ReturnType<typeof colabBatch>>) {
-  return 'HP-RAG/1 ' + JSON.stringify(batch)
-}
-
-export async function copyForColab(turn: Turn | Promise<Turn>) {
-  try {
-    if (turn instanceof Promise) {
-      // Start the write during Send's user gesture. Resolve its data after retrieval.
-      if (!window.ClipboardItem || !navigator.clipboard?.write) return false
-      const data = turn.then((ready) => {
-        const batch = colabBatch(ready)
-        if (!document.hasFocus() || !batch || ready.events.at(-1)?.metadata.result?.failure)
-          throw Error('No active Colab transfer')
-        return new Blob([colabText(batch)], { type: 'text/plain' })
-      })
-      // Some browsers reject write() before consuming the deferred item.
-      data.catch(() => {})
-      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': data })])
-    } else {
-      const batch = colabBatch(turn)
-      if (!batch) return false
-      await navigator.clipboard.writeText(colabText(batch))
-    }
-    return true
-  } catch {
-    return false
-  }
-}
 
 export const seconds = (v: number | null) =>
   v == null ? '—' : v < 0.01 ? '<0.01 s' : v.toFixed(2) + ' s'
