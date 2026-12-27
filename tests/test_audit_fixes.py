@@ -29,7 +29,7 @@ def test_late_failure_keeps_verified_statements(tmp_path):
             return super().ask(instruction, data, schema, **kwargs)
 
     llm = Fails(multipart=True, reject=True)
-    state = create(tmp_path, llm=llm, pipeline_mode="optimized").run("Who and where?", "a")
+    state = create(tmp_path, llm=llm).run("Who and where?", "a")
     assert state["verified"] and state["partial"] and not state["failure"]
     assert state["answer"]["answer"].startswith("Mira carried it.")
 

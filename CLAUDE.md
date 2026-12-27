@@ -33,7 +33,7 @@ Global CLI flags (`--provider`, `--offline`, `--profile`) go before the subcomma
 
 Some tests are skipped unless `HP_TEST_SERVER` points to a **separate, empty** Qdrant 1.17.0 (never the one holding the real index) and `HP_REAL_MODELS=1` is set. Don't run real-model tests while indexing; memory pressure has caused native crashes.
 
-`scripts/compare_pipelines.py evaluation/edition.json --split dev` compares the optimized and legacy pipelines (see `docs/pipeline.md`). Other benchmark runners are in `scripts/`; `profile_matrix.py`, `storage_matrix.py` and `character_matrix.py` print a plan unless given `--run`.
+Benchmark runners are in `scripts/`; `profile_matrix.py` and `storage_matrix.py` print a plan unless given `--run`.
 
 ## Architecture
 
@@ -41,14 +41,11 @@ Some tests are skipped unless `HP_TEST_SERVER` points to a **separate, empty** Q
 
 The CLI (`cli.py` → `runtime.py`) and `api.open_assistant()` both construct an `orchestration.Assistant`. `web.py` normally runs `open_assistant` in a fresh process per turn, so model memory is released, and streams `tracing.Trace` events as SSE to the React Flow workflow view. Changing stage names or event shapes affects `tracing.py`, `web/src/Workflow.tsx` and `web/src/chat.ts` together.
 
-### Two pipelines, one graph
+### The graph
 
-`Assistant.__init__` builds a LangGraph `StateGraph`. Its nodes depend on `PIPELINE_MODE`:
+`Assistant.__init__` builds a LangGraph `StateGraph` from `optimized.build_nodes`: one structured planning call, per-part assessment for complex questions, joint claim verification, and at most one corrective retrieval. LLM calls go through `Providers.primary_ask`, which tries `LLM_PROVIDER` and then `LLM_FALLBACKS` in order. A local `LLM_PROVIDER` drops cloud fallbacks. `TASK_PROVIDERS` only affects auxiliary indexing and evaluation.
 
-- `optimized` (default): `optimized.build_nodes` replaces the nodes, edges and finalizer. One structured planning call, per-part assessment for complex questions, joint claim verification, and at most one corrective retrieval. LLM calls go through `Providers.primary_ask`, which tries `LLM_PROVIDER` and then `LLM_FALLBACKS` in order.
-- `legacy`: node functions defined inside `Assistant.__init__`, using `query.py`, `generation.py`, `claims.py` and `facets.py`. LLM calls go through `task(llm, name)` and honor `TASK_PROVIDERS`, with no provider fallback.
-
-Both share retrieval, reranking, context building, the `wrap` stage wrapper (which turns expected errors into `failure`/`failure_stage` instead of raising) and the per-question budgets in `Assistant.charge`. Check which mode a behavior belongs to before editing. `create()` in `tests/test_workflow.py` defaults to `legacy`; pass `pipeline_mode="optimized"` for the other.
+The `wrap` stage wrapper turns expected errors into `failure`/`failure_stage` instead of raising. Per-question budgets live in `Assistant.charge`. `CLOUD_CONTEXT` sizes cloud prompts when a local fallback clamps `CONTEXT_WINDOW`.
 
 ### Retrieval and evidence
 

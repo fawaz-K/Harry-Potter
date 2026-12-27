@@ -1,45 +1,51 @@
 import json
 from types import SimpleNamespace
 
+from pydantic import BaseModel
 from sample_books import fixture
 from test_storage import Encoder
 
 from hp_rag.chunking import hierarchy
 from hp_rag.config import Settings
-from hp_rag.conversation import recent, reset, saver
+from hp_rag.conversation import reset, saver
 from hp_rag.gemini import Gemini
-from hp_rag.generation import Answer, Verdict, Verification
+from hp_rag.generation import Answer
 from hp_rag.ingest import load
+from hp_rag.optimized import Part, Plan
 from hp_rag.orchestration import Assistant
-from hp_rag.query import Analysis, Query
 from hp_rag.storage import Store
+
+
+class Verdict(BaseModel):
+    supported: bool
+
+
+class Verification(BaseModel):
+    supported: bool
 
 
 class Mock:
     supported = True
 
     def ask(self, instruction, data, schema, **kwargs):
-        if schema == Analysis:
-            q = data["question"]
-            chat = q == "Hello"
-            return Analysis(
-                original_query=q,
-                standalone_query=q,
-                action="direct",
-                domain="conversational" if chat else "in_domain",
-                retrieval_queries=[] if chat else [Query(query_id="one", query=q, route="global")],
-            )
-        if schema == Verification:
-            return Verification(supported=self.supported)
-        if schema == Verdict:
-            return Verdict(
-                supported=self.supported,
-                missing=[] if self.supported else ["key"],
-                follow_up="Which key?",
-            )
+        if guard := getattr(self, "guard", None):
+            guard(0)
         if schema == Answer:
             return Answer(
-                answer="Mira.", citations=[data["evidence"][0]["id"]], insufficient_evidence=False
+                answer="Mira.",
+                citations=[data["evidence"][0]["id"]],
+                insufficient_evidence=not self.supported,
+            )
+        if schema == Plan:
+            q = data["question"]
+            chat = q == "Hello"
+            part = Part(question=q, intent="fact", book_ids=[], chapter_numbers=[])
+            return Plan(
+                domain="conversational" if chat else "in_domain",
+                complexity="simple",
+                corrected_query=q,
+                clarification=None,
+                parts=[] if chat else [part],
             )
         raise AssertionError(schema)
 
@@ -59,8 +65,6 @@ class Client:
 
 
 def create(tmp_path, checkpoint=None, llm=None, interactive=False, **kw):
-    # Existing workflow tests exercise the preserved legacy graph.
-    kw.setdefault("pipeline_mode", "legacy")
     cfg = Settings(root=tmp_path, **kw)
     v, ch = load(fixture(tmp_path))
     store = Store(tmp_path)
@@ -99,7 +103,7 @@ def test_flow(tmp_path):
     app.llm.supported = False
     result = app.run("Which key?", "a")
     assert (
-        result["retry_count"] == 2
+        result["retry_count"] == 1
         and result["hops"] == 2
         and result["answer"]["insufficient_evidence"]
     )
@@ -116,7 +120,7 @@ def test_disabled_gemini_follow_up_preserves_the_thread(tmp_path):
 
     class CachedFirstTurn(Mock):
         def ask(self, instruction, data, schema, **kwargs):
-            if schema == Analysis and data["question"] == "Why did she carry it?":
+            if schema == Plan and data["question"] == "Why did she carry it?":
                 return gemini.ask(instruction, data, schema, **kwargs)
             return super().ask(instruction, data, schema, **kwargs)
 
@@ -134,19 +138,6 @@ def test_disabled_gemini_follow_up_preserves_the_thread(tmp_path):
         assert resumed["verified"] and len(resumed["history"]) == 2
     finally:
         gemini.db.close()
-
-
-def test_long_history_keeps_recent_turns_and_condenses_only_older_ones(tmp_path):
-    cfg = Settings(root=tmp_path, recent_turns=2, history_limit=10)
-    turns = [dict(user=f"Question {i}", assistant=f"Answer {i}") for i in range(4)]
-
-    class Historian(Mock):
-        def ask(self, instruction, data, schema, **kwargs):
-            assert data == turns[:2]
-            return schema(summary="Earlier conversation")
-
-    assert recent(Historian(), cfg, turns) == [dict(summary="Earlier conversation"), *turns[2:]]
-    assert recent(Mock(), cfg, turns[-2:]) == turns[-2:]
 
 
 def test_restart(tmp_path):

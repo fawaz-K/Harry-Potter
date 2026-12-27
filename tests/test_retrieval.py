@@ -3,12 +3,10 @@ import os
 import pytest
 from qdrant_client import QdrantClient
 from qdrant_client import models as m
-from sample_books import fixture
 from test_storage import Encoder, unit
 
-from hp_rag.ingest import load
 from hp_rag.models import Vector
-from hp_rag.query import Analysis, Query, Scope, analyze, validate
+from hp_rag.query import Query, Scope
 from hp_rag.retrieval import rerank, retrieve, search
 from hp_rag.storage import create
 
@@ -20,45 +18,6 @@ def query(i=1):
         route="filtered",
         filters=Scope(book_ids=[1], chapter_numbers=[1]),
     )
-
-
-def test_routing(tmp_path):
-    q = query()
-
-    class LLM:
-        calls = 0
-
-        def ask(self, *args):
-            self.calls += 1
-            return Analysis(
-                original_query=q.query,
-                standalone_query=q.query,
-                action="direct",
-                domain="in_domain",
-                retrieval_queries=[q],
-            )
-
-    llm = LLM()
-    _, chapters = load(fixture(tmp_path))
-    assert analyze(llm, q.query, [], chapters).action == "direct"
-    q.filters = Scope()
-    assert analyze(llm, q.query, [], chapters).action == "clarify" and llm.calls == 3
-
-
-def test_series_search_keeps_wording_and_covers_all_books(tmp_path):
-    _, chapters = load(fixture(tmp_path))
-    text = "How did Mira develop throughout the seven books?"
-    analysis = Analysis(
-        original_query=text,
-        standalone_query=text,
-        action="direct",
-        domain="in_domain",
-        retrieval_queries=[Query(query_id="one", query=text, route="global")],
-    )
-    result = validate(analysis, text, chapters, [])
-    assert result.action == "decompose" and len(result.retrieval_queries) == 4
-    assert all(q.query == text and q.route == "filtered" for q in result.retrieval_queries)
-    assert [b for q in result.retrieval_queries for b in q.filters.book_ids] == list(range(1, 8))
 
 
 def test_multibook_reranking_keeps_best_hit_from_each_book():

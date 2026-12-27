@@ -342,13 +342,11 @@ With the supported omnibus and default settings, the index covers **7 books, 199
 
 ### Answering a question
 
-1. **Understand the request.** The [query analyzer](src/hp_rag/query.py) uses the configured model to resolve follow-ups, identify explicit book and chapter limits and split complex questions into up to four searches. It asks for clarification when the request is ambiguous.
+1. **Understand the request.** One [planning call](src/hp_rag/optimized.py) resolves follow-ups, keeps explicit book and chapter limits and splits complex questions into up to four searches. It asks for clarification when the request is ambiguous.
 2. **Find relevant passages.** [Qdrant](src/hp_rag/retrieval.py) searches for meaning, important terms and close token matches using dense, sparse and ColBERT search together. Each contributes up to 50 hits. Reciprocal rank fusion combines their rankings into up to 30 candidates per search.
 3. **Rerank the matches.** Local BGE-Reranker-v2-M3 reads each question and candidate together, then selects up to five children per search.
 4. **Recover the surrounding scene.** The [context builder](src/hp_rag/context.py) loads parents, merges overlaps and tries full passages, neighboring sentences and finally complete child anchors in round-robin rank order. It logs dropped anchors. The budget includes the answer. Cloud-only runs default to 16,384 tokens. Gemini counts tokens via its API. OpenAI uses `tiktoken` locally after its first vocabulary download. Ollama uses a conservative English estimate, requests no truncation and checks measured prompt usage. Oversized requests or incomplete generations fail explicitly.
-5. **Answer and verify.** The [generator](src/hp_rag/generation.py) drafts a response using the selected evidence and configured model. The app validates the citation IDs and checks whether the cited passages support the claims. [LangGraph](src/hp_rag/orchestration.py) can request a focused follow-up search if evidence is missing. If support remains insufficient, the assistant says so.
-
-By default, LangGraph allows up to three rounds of retrieval per question. Revising a draft and refining a search share a budget of two retries.
+5. **Answer and verify.** Simple answers are checked for valid passage IDs. Complex questions produce statements that are verified jointly against quotes from the cited passages. Missing parts get at most one changed search, then the assistant reports what it could not verify.
 
 [Conversation memory](src/hp_rag/conversation.py) keeps each thread separate in SQLite. When a long conversation exceeds its history budget, the assistant summarizes older turns and keeps the four most recent ones. Conversation history helps interpret questions. The retrieved book passages supply the evidence.
 
@@ -523,7 +521,7 @@ python scripts/storage_matrix.py --run --split test --arms B C D E F
 
 Each comparison holds the model and non-storage settings fixed, bypasses query caches and starts from FP32 full search. Check the private `storage-comparison.json` in each candidate run for collection bytes, native query time, median turn and reranking latency, quality deltas and IDs of changed answers or citations. Native time sums Qdrant calls per turn, so concurrent calls may overlap. The command exits unsuccessfully on quality regressions. The original 70% and 80% latency targets apply to the whole optimization program. The storage comparison reports latency separately. Review changed evidence and answers manually before selecting a candidate. Returning to `VECTOR_STORAGE=fp32` and `COLBERT_POOL=0` restores the original search path.
 
-## Character answers and evaluation (phases 24–33)
+## Graph audit and index compatibility
 
 GraphRAG published on December 21, 2026 at 22:25 local time. Both full snapshots passed the reader’s integrity checks and source validation for the same 7,530 passage IDs across 199 chapters. RAPTOR has 2,502 tree nodes. GraphRAG has 174 community reports, 9,507 entity records and 269 accepted edges involving 429 entity records. The graph builder rejected 9,562 unsupported or ambiguous records. These counts include separate name variants.
 
@@ -531,23 +529,9 @@ The opening-passage audit matched all six labeled entities and two of four label
 
 During this build Ollama upgraded from 0.40.22 to 0.40.25. For `qwen3.5:4b-q4_K_M` only, the newer runtime can read the older RAPTOR snapshot and reuse graph extractions when all other signature fields match, including the exact model digest. Current records take precedence. Reused extractions retain their original keys and the published graph records their previous runtime and count. Community reports use the current runtime. A mixed-runtime run may differ from a clean rebuild.
 
-For a question like “Who is Sirius Black and how did he affect the story?”, the planner can search separately for identity and consequences. It checks book and chapter restrictions against the user’s words. Broad automatic searches can request RAPTOR when enabled. The reranker favors coverage across relevant books, and compact evidence windows retain original source offsets.
-
-With `VERIFY_CLAIMS=true`, eligible local character answers propose up to four statements. Each needs an in-scope passage, a matching quote and a model support check that considers reports and conflicting evidence. If only some question parts pass, the answer identifies itself as incomplete. Unsupported drafts can be retried. The same local model can still misread a passage, so check citations and attribution manually.
-
-After publication, start the original Qdrant server and Ollama. Preview the runs from the project root, then use `--run` to execute them serially.
-
-```powershell
-.\.venv\Scripts\python.exe scripts/character_matrix.py
-.\.venv\Scripts\python.exe scripts/character_matrix.py --split dev --run
-.\.venv\Scripts\python.exe scripts/character_matrix.py --split test --run
-```
-
-The [character set](evaluation/characters.json) has four development and four held-out questions. The runner pairs whole-answer verification with claim verification across hybrid (B), hybrid plus RAPTOR (C), hybrid plus GraphRAG (D), both (E) and automatic routing (F). Append `--answer-model qwen3-vl:4b-instruct-q4_K_M` to include an installed candidate for answer generation and verification. Planning stays on Qwen. The comparison holds BGE on CPU and storage on FP32 to isolate the answer changes. It does not measure FP16 web latency.
-
-Compare each run’s `summary.json` and `results.jsonl` under `data/runs`. Review latency percentiles, citation completeness, partial answers and abstentions together. `verified_complete` reflects internal checks only. Score factual accuracy against the references and passages before selecting a model. The full character comparison is pending.
-
 ## Interactive Qwen 3.5 9B on Colab
+
+The full Colab notebook uses `notebooks/HP-engine.zip`, which git ignores. Build it with `python notebooks/full_colab/build.py`.
 
 Open the [T4 notebook](notebooks/qwen_colab.ipynb) in Colab and select a GPU runtime. Run the setup cells through the clock demo once per session. They fetch the official weights, install bitsandbytes, load Qwen in NF4 with FP16 computation and define search and generation. Choose A or B below. No API key or Drive mount is needed.
 
@@ -610,7 +594,7 @@ Run `python scripts/phase34.py --label phase36` from the GPU environment. The la
 
 ## Phase 35 comparison with Phase 34
 
-The December 22 rerun used the same 33 questions, splits, model identity, collection and FP16 settings as Phase 34. Each arm ran once per question. The local [model screen](scripts/evidence_probe.py) used six development questions with the same supporting passages. Qwen 3.5 4B passed four internal citation and verification checks, Qwen3-VL 4B passed three, and Llama 3.2 passed none. These are model self-checks. The full benchmark uses manual review against the references.
+The December 22 rerun used the same 33 questions, splits, model identity, collection and FP16 settings as Phase 34. Each arm ran once per question. The local model screen (script since removed) used six development questions with the same supporting passages. Qwen 3.5 4B passed four internal citation and verification checks, Qwen3-VL 4B passed three, and Llama 3.2 passed none. These are model self-checks. The full benchmark uses manual review against the references.
 
 | Configuration | Correct out of 33, before → after | Mean seconds, before → after | Mean seconds on the original 21 searches, before → after | Average GPU, before → after | Peak VRAM MiB, before → after |
 |---|---:|---:|---:|---:|---:|

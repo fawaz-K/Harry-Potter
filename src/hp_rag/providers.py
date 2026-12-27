@@ -355,9 +355,7 @@ class Providers:
         return self.for_task("answer").stream(*args, **kwargs)
 
     def count(self, text):
-        if self.cfg.pipeline_mode == "optimized":
-            return self.for_provider(self.last_provider).count(text)
-        return self.for_task("answer").count(text)
+        return self.for_provider(self.last_provider).count(text)
 
     def unload(self):
         for llm in self.pool.values():

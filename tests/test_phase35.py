@@ -1,40 +1,8 @@
 import sqlite3
-from types import SimpleNamespace
 
-from hp_rag.claims import accusation_only
-from hp_rag.generation import conflicting_actions
 from hp_rag.graph import prepare
-from hp_rag.query import Query, Scope, literal_plan
+from hp_rag.query import Query, Scope
 from hp_rag.retrieval import lexical_ids
-
-
-def test_dialogue_alone_cannot_establish_a_crime():
-    assert accusation_only("“You killed them,” he shouted.", "Mira killed them.")
-    assert not accusation_only("“You killed them,” he shouted.", "Mira is his guardian.")
-    assert not accusation_only("Mira attacked the guard.", "Mira attacked the guard.")
-
-
-def test_reversed_statement():
-    assert conflicting_actions("Mira did not murder Sam Wood. Mira killed Wood.")
-    assert not conflicting_actions("Mira was accused of killing Wood. Mira never killed Wood.")
-    assert not conflicting_actions("Mira did not murder Sam Wood. John killed Wood.")
-
-
-def test_literal_recovery():
-    chapters = [
-        SimpleNamespace(book_id=i, chapter_number=1, book_title=f"Title {i}", chapter_title="Intro")
-        for i in [1, 2]
-    ]
-    assert literal_plan("Where did he go?", [], chapters) is None
-    assert literal_plan("Where did he go in book 8?", [], chapters) is None
-    plan = literal_plan(
-        "What did he read?",
-        [dict(user="Who was alone at the start of book 2?", assistant="Someone in book 1.")],
-        chapters,
-    )
-    assert plan.retrieval_queries[0].filters.book_ids == [2]
-    plan = literal_plan("Compare openings of books 1 and 2.", [], chapters)
-    assert [q.filters.book_ids for q in plan.retrieval_queries] == [[1], [2]]
 
 
 def test_opening_search_scoped():

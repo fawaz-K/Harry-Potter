@@ -62,8 +62,6 @@ class Snapshots(dict):
             try:
                 self.ids[kind] = active_id(cfg, llm, kind, name)
             except (ConnectionError, RuntimeError, ValueError) as exc:
-                if cfg.pipeline_mode == "legacy" and cfg.strategy != "auto":
-                    raise
                 log.warning("Skipping unavailable %s index (%s)", kind, type(exc).__name__)
                 self.ids[kind] = None
 

@@ -88,6 +88,7 @@ class Trace:
         self.starts = {}
         self.elapsed = defaultdict(float)
         self.strategies = set()
+        self.window = None
         self.seen = set()
         self.first = None
         self.prompt_tokens = None
@@ -141,18 +142,10 @@ class Trace:
         if label == "analyze":
             data["question"] = state["original_query"]
         if label == "retrieve":
-            from .routing import planned_routes, strategies
+            from .routing import planned_routes
 
             routes = {
-                q["query_id"]: (
-                    planned_routes(cfg, state.get("intents", {}).get(q["query_id"]))
-                    if cfg.pipeline_mode == "optimized"
-                    else strategies(
-                        cfg,
-                        state["analysis"]["standalone_query"] + " " + q["query"],
-                        retry=q["query_id"].startswith("retry-"),
-                    )
-                )
+                q["query_id"]: planned_routes(cfg, state.get("intents", {}).get(q["query_id"]))
                 for q in state["active"]
             }
             self.routes = {kind for kinds in routes.values() for kind in kinds}
@@ -166,11 +159,9 @@ class Trace:
                         else "No matching routing cue",
                     )
         if label == "optimize":
-            self.prompt_tokens = None
+            self.prompt_tokens = self.window = None
         if label == "rerank":
             data["before"] = len(state["candidates"])
-        if label == "generate":
-            data.update(revision=bool(state["revision_ids"]))
         self.start(label, **data)
 
     def end_stage(self, label, result, state, cfg, llm):
@@ -197,7 +188,7 @@ class Trace:
 
             data.update(
                 prompt_tokens=self.prompt_tokens,
-                window=cfg.context_window,
+                window=self.window or cfg.context_window,
                 passages=public(result["context"]),
             )
         elif label in ("assess", "verify", "correct"):
@@ -206,14 +197,9 @@ class Trace:
             perf = stats.get() or {}
             if label == "assess":
                 data.update(
-                    per_claim=bool(perf.get("claim_verification")),
-                    fast_path=bool(perf.get("assess_skipped") and not state["retry_count"]),
-                    cached=bool(perf.get("assessment_hits")),
                     assessments=result.get("assessments", {}),
                     missing=result.get("missing", []),
                 )
-            if label == "verify":
-                data.update(cached=bool(perf.get("answer_hits")))
             data.update(next=result["next"])
             if label == "verify":
                 data.update(
@@ -222,12 +208,6 @@ class Trace:
                     missing=result.get("missing", []),
                     rejections=perf.get("rejections", []),
                 )
-                if perf.get("claim_verification"):
-                    data.update(
-                        proposed=perf.get("claims_proposed", 0),
-                        supported=perf.get("claims_supported", 0),
-                        missing=result.get("missing", []),
-                    )
             if label == "correct":
                 data.update(queries=result.get("active", []))
         elif label == "generate":
