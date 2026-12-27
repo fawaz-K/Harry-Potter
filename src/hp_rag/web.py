@@ -47,6 +47,10 @@ class Speech(BaseModel):
 VOICE = "JBFqnCBsd6RMkjVDRZzb"
 
 
+# Caps the size of one recorded question.
+MAX_AUDIO = 5_000_000
+
+
 def speech_enabled(cfg):
     return bool(cfg.elevenlabs_api_key and not cfg.offline)
 
@@ -299,24 +303,27 @@ async def chat(turn: Turn, request: Request):
     )
 
 
-@app.post("/api/speech")
-def speech(body: Speech, request: Request):
+def voice_settings(request):
     if request.headers.get("sec-fetch-site") == "cross-site":
         raise HTTPException(403, "Use the local dashboard.")
     cfg = Settings()
     if not speech_enabled(cfg):
         raise HTTPException(400, "Voice is off. Check the ElevenLabs key and offline mode.")
+    return cfg
+
+
+def elevenlabs(cfg, path, **body):
     try:
         reply = httpx.post(
-            "https://api.elevenlabs.io/v1/text-to-speech/" + VOICE,
+            "https://api.elevenlabs.io/v1/" + path,
             headers={"xi-api-key": cfg.elevenlabs_api_key.get_secret_value()},
-            json={"text": body.text, "model_id": "eleven_flash_v2_5"},
             timeout=cfg.timeout,
+            **body,
         )
         reply.raise_for_status()
     except httpx.HTTPError as exc:
         status = getattr(getattr(exc, "response", None), "status_code", None)
-        logging.getLogger(__name__).warning("Speech failed (%s %s)", type(exc).__name__, status)
+        logging.getLogger(__name__).warning("Voice failed (%s %s)", type(exc).__name__, status)
         raise HTTPException(
             502,
             {
@@ -324,7 +331,41 @@ def speech(body: Speech, request: Request):
                 429: "ElevenLabs is rate limiting. Retry shortly.",
             }.get(status, "ElevenLabs is unavailable."),
         ) from None
+    return reply
+
+
+@app.post("/api/speech")
+def speech(body: Speech, request: Request):
+    reply = elevenlabs(
+        voice_settings(request),
+        "text-to-speech/" + VOICE,
+        json={"text": body.text, "model_id": "eleven_flash_v2_5"},
+    )
     return Response(reply.content, media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/transcribe")
+async def transcribe(request: Request):
+    """Turn one recorded question, sent as the raw request body, into text."""
+    cfg = voice_settings(request)
+    kind = request.headers.get("content-type", "")
+    if not kind.startswith("audio/"):
+        raise HTTPException(415, "Send a recording.")
+    audio = bytearray()
+    async for chunk in request.stream():
+        audio += chunk
+        if len(audio) > MAX_AUDIO:
+            raise HTTPException(413, "The recording is too long.")
+    if not audio:
+        raise HTTPException(400, "The recording is empty.")
+    reply = await asyncio.to_thread(
+        elevenlabs,
+        cfg,
+        "speech-to-text",
+        data={"model_id": "scribe_v2", "tag_audio_events": "false"},
+        files={"file": ("question", bytes(audio), kind)},
+    )
+    return {"text": reply.json()["text"].strip()}
 
 
 dist = Path("web/dist")
