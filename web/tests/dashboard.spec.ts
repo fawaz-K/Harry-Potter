@@ -140,7 +140,7 @@ test('diagram controls, model, settings and mobile layout', async ({ page }) => 
   await page.getByTitle('Settings').click()
   await page.locator('dialog').getByLabel('Retrieval strategy').selectOption('both')
   await expect(page.getByLabel('Performance profile')).toHaveCSS('opacity', '1')
-  await page.getByText('Use dark theme').click()
+  await page.getByText(/Use (light|dark) theme/).click()
   await page.getByTitle('Close', { exact: true }).click()
   await expect(page.locator('form select')).toHaveValue('both')
   const initial = await graph.getAttribute('style')

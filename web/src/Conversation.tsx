@@ -5,7 +5,6 @@ import {
   AlertCircle,
   ArrowUpRight,
   BookOpen,
-  Bot,
   ChevronDown,
   Clock3,
   Copy,
@@ -18,7 +17,6 @@ import {
   PanelRightOpen,
   ScrollText,
   SendHorizontal,
-  Sparkles,
   UserRound,
   Workflow,
 } from 'lucide-react'
@@ -34,6 +32,8 @@ import {
   type Source,
   type Turn,
 } from './chat'
+import { Archivist, poseOf } from './Archivist'
+import { Grounds } from './Grounds'
 
 export function ModeSelector({
   mode,
@@ -131,6 +131,35 @@ export function Composer({
   )
 }
 
+// The companion on the composer: watches typing, thinks while searching, talks while answering.
+function Companion({ turn, typed, busy }: { turn?: Turn; typed: string; busy: boolean }) {
+  const done = !!(turn?.error || turn?.events.at(-1)?.metadata.result)
+  const waiting = useRef('')
+  const [speaking, speak] = useState(false)
+  useEffect(() => {
+    if (!turn) return
+    if (!done) waiting.current = turn.id
+    if (!done || waiting.current !== turn.id) return speak(false)
+    speak(true)
+    const timer = setTimeout(() => speak(false), 5000)
+    return () => clearTimeout(timer)
+  }, [turn?.id, done])
+  const working = busy && !!turn && !done
+  const face =
+    speaking || (working && turn.draft) ? 'talk' : working ? 'think' : typed ? 'watch' : undefined
+  return (
+    <div className="stage" aria-hidden="true">
+      <div className={'buddy ' + (face || 'rest')}>
+        {face === 'think' && <span className="thought">…</span>}
+        <Archivist
+          face={face}
+          look={(Math.floor(typed.length / 12) % 3) - 1}
+          pose={face ? 'idle' : poseOf(turn)}
+        />
+      </div>
+    </div>
+  )
+}
 const suggestions = [
   [UserRound, 'In book 3, who teaches Harry the Patronus Charm?'],
   [Network, 'How are Snape, Lily and Harry connected?'],
@@ -139,10 +168,7 @@ const suggestions = [
 function Welcome({ choose }: { choose: (s: string) => void }) {
   return (
     <div className="welcome">
-      <div className="emblem">
-        <BookOpen strokeWidth={1.7} size={46} />
-        <Sparkles size={20} />
-      </div>
+      <Grounds className="hero" />
       <h1>Explore the seven books</h1>
       <p>Ask a question to see the answer, its sources and the live workflow.</p>
       <div className="suggestions">
@@ -197,9 +223,14 @@ function EvidenceReview({ turn }: { turn: Turn }) {
     if (event.stage === 'optimize' && Array.isArray(event.metadata.passages)) {
       for (const row of event.metadata.passages as Source[]) selected.set(row.id, row)
     }
-    if (['hybrid', 'raptor', 'graph'].includes(event.stage) &&
-        Array.isArray(event.metadata.candidates)) {
-      searches.push({ stage: event.stage, chunks: event.metadata.candidates as RetrievedChunk[] })
+    if (
+      ['hybrid', 'raptor', 'graph'].includes(event.stage) &&
+      Array.isArray(event.metadata.candidates)
+    ) {
+      searches.push({
+        stage: event.stage,
+        chunks: event.metadata.candidates as RetrievedChunk[],
+      })
     }
     if (event.stage === 'assess' && event.metadata.assessments) {
       assessments.push(event.metadata.assessments)
@@ -211,22 +242,34 @@ function EvidenceReview({ turn }: { turn: Turn }) {
   if (!selected.size && !searches.length && !assessments.length && !rejections.length) return null
   return (
     <details className="source">
-      <summary><BookOpen /> Retrieved evidence · {selected.size} selected passages <ChevronDown /></summary>
-      <p>Selected passages are the context given to the model. Search candidates may include
-        passages that were not selected or verified.</p>
+      <summary>
+        <BookOpen /> Retrieved evidence · {selected.size} selected passages <ChevronDown />
+      </summary>
+      <p>
+        Selected passages are the context given to the model. Search candidates may include passages
+        that were not selected or verified.
+      </p>
       {[...selected.values()].map((row) => (
         <details className="source" key={row.id}>
-          <summary>{row.book_title} · Ch. {row.chapter_number} · {row.id} <ChevronDown /></summary>
+          <summary>
+            {row.book_title} · Ch. {row.chapter_number} · {row.id} <ChevronDown />
+          </summary>
           <blockquote>{row.text}</blockquote>
-          <small>Characters {row.start}–{row.end}</small>
+          <small>
+            Characters {row.start}–{row.end}
+          </small>
         </details>
       ))}
       {searches.map(({ stage, chunks }, index) => (
         <details className="source" key={stage + index}>
-          <summary>{strategyName(stage)} search · {chunks.length} candidates <ChevronDown /></summary>
+          <summary>
+            {strategyName(stage)} search · {chunks.length} candidates <ChevronDown />
+          </summary>
           {chunks.map((chunk, i) => (
             <blockquote key={i}>
-              <strong>Book {chunk.book} · Ch. {chunk.chapter} · {chunk.id || 'candidate'}</strong>
+              <strong>
+                Book {chunk.book} · Ch. {chunk.chapter} · {chunk.id || 'candidate'}
+              </strong>
               <p>{chunk.excerpt}</p>
               {chunk.score != null && <small>Score {chunk.score.toFixed(3)}</small>}
             </blockquote>
@@ -235,13 +278,17 @@ function EvidenceReview({ turn }: { turn: Turn }) {
       ))}
       {!!assessments.length && (
         <details className="source">
-          <summary>Evidence assessments <ChevronDown /></summary>
+          <summary>
+            Evidence assessments <ChevronDown />
+          </summary>
           <pre>{JSON.stringify(assessments, null, 2)}</pre>
         </details>
       )}
       {!!rejections.length && (
         <details className="source">
-          <summary>Verification rejections <ChevronDown /></summary>
+          <summary>
+            Verification rejections <ChevronDown />
+          </summary>
           <pre>{JSON.stringify(rejections, null, 2)}</pre>
         </details>
       )}
@@ -278,8 +325,8 @@ function Reply({
         <time>{time(turn.time)}</time>
       </div>
       <div className="answerRow">
-        <div className="avatar">
-          <Bot />
+        <div className={'avatar' + (!result && !error ? ' live' : '')}>
+          <Archivist pose={poseOf(turn)} />
         </div>
         <div className="reply">
           <div className={'bubble' + (error ? ' problem' : '')}>
@@ -491,7 +538,8 @@ export function Conversation({
   const log = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   useEffect(() => {
-    if (stick.current && log.current) log.current.scrollTop = log.current.scrollHeight
+    if (turns.length && stick.current && log.current)
+      log.current.scrollTop = log.current.scrollHeight
   }, [turns])
   return (
     <section className="panel chat">
@@ -533,6 +581,7 @@ export function Conversation({
         )}
       </div>
       {notice && <div className="notice">{notice}</div>}
+      <Companion turn={turns.at(-1)} typed={value} busy={busy} />
       <Composer
         busy={busy}
         mode={mode}

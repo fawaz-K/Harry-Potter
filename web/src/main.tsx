@@ -14,7 +14,9 @@ import {
 } from './chat'
 import { Conversation, ModeSelector } from './Conversation'
 import { Storage } from './Storage'
+import { Grounds } from './Grounds'
 import '@fontsource-variable/inter'
+import '@fontsource/im-fell-english'
 import '@xyflow/react/dist/style.css'
 import './styles.css'
 
@@ -26,7 +28,7 @@ function App() {
   const [cfg, configure] = useState<Config>()
   const [provider, choose] = useState<Provider>('qwen')
   const [mode, change] = useState<Mode>('auto')
-  const [dark, theme] = useState(localStorage.theme === 'dark')
+  const [dark, theme] = useState(localStorage.theme !== 'light')
   const [thread, load] = useState(fresh)
   const [history, list] = useState<Thread[]>([])
   const [selected, select] = useState('')
@@ -39,6 +41,7 @@ function App() {
   const [full, maximize] = useState(false)
   const [ratio, resize] = useState(55)
   const [modal, open] = useState('')
+  const [still, freeze] = useState(localStorage.motion === 'paused')
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     fetch('/api/config')
@@ -61,6 +64,13 @@ function App() {
     window.addEventListener('keydown', escape)
     return () => window.removeEventListener('keydown', escape)
   }, [])
+  useEffect(() => {
+    // Speeds the backdrop up without the jump that changing animation-duration causes.
+    document
+      .querySelector('.backdrop')
+      ?.getAnimations?.({ subtree: true })
+      .forEach((a) => a.updatePlaybackRate(busy ? 2.4 : 1))
+  }, [busy])
   useEffect(() => {
     if (modal) dialog.current?.showModal()
     else dialog.current?.close()
@@ -137,7 +147,8 @@ function App() {
       ([task, k]) => task !== 'answer' && remote.includes(k),
     )
   return (
-    <div className={'app' + (dark ? ' dark' : '')}>
+    <div className={'app' + (dark ? ' dark' : '') + (still ? ' still' : '')}>
+      <Grounds className="backdrop" />
       <header className="bar">
         <div className="brand">
           <BookOpen />
@@ -318,6 +329,16 @@ function App() {
                 }}
               >
                 {dark ? <Sun /> : <Moon />}Use {dark ? 'light' : 'dark'} theme
+              </button>
+              <button
+                className="outlined"
+                aria-pressed={still}
+                onClick={() => {
+                  freeze(!still)
+                  localStorage.motion = still ? 'on' : 'paused'
+                }}
+              >
+                Pause motion
               </button>
               <p>
                 Conversations and traces are saved in this browser. The local Python server also
