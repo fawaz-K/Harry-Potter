@@ -1,5 +1,6 @@
 """Regressions for the repository audit."""
 
+import re
 import sqlite3
 from contextlib import closing
 from types import SimpleNamespace
@@ -13,6 +14,7 @@ from test_workflow import create
 from hp_rag import colab, gemini, indexes, optimized, web
 from hp_rag.config import Settings
 from hp_rag.generation import Answer
+from hp_rag.graph import RELATION_CUES
 from hp_rag.groq_provider import GroqModel
 from hp_rag.optimized import Bundle, Support, Verdicts
 from hp_rag.performance import stage_name, stats
@@ -192,7 +194,11 @@ def test_published_snapshots_stay_readable_after_ollama_patch(
     monkeypatch.setattr(indexes, "signature", lambda *a: meta(runtime))
     cfg = Settings(_env_file=None, root=tmp_path)
     keys = list(indexes.read_keys(cfg, None, kind, "build"))
-    assert keys == [indexes.publication_key("build", meta(v), 0) for v in readable]
+    assert keys == [
+        indexes.publication_key("build", meta(v), 0, layout)
+        for layout in indexes.LAYOUTS[kind]
+        for v in readable
+    ]
     assert indexes.publication_key("build", meta("0.40.25", "other"), 0) not in keys
 
 
@@ -324,3 +330,17 @@ def test_builder_reuses_checkpoints_from_earlier_patch_releases(tmp_path):
         job = indexes.Build(db, cfg, None, None, meta("0.40.26"))
         assert job.cached(["raptor", "x"], lambda: pytest.fail("recomputed")) == "old"
         assert job.previous_hits == {"0.40.22": 1}
+
+
+@pytest.mark.parametrize(
+    "relation,inside,whole",
+    [
+        ("ally", "He said nothing", "Their allies came to her aid"),
+        ("owns", "Harry sat down", "The owner kept it"),
+        ("works_for", "Dudley saw fireworks", "She works there"),
+        ("friend", "They met", "His girlfriend and their friendship"),
+    ],
+)
+def test_relation_cues_match_word_starts_only(relation, inside, whole):
+    cue = RELATION_CUES[relation]
+    assert not re.search(cue, inside, re.I) and re.search(cue, whole, re.I)

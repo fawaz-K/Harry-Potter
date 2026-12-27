@@ -134,15 +134,16 @@ def source_quote(text, quote, source, target):
 
 RELATION_CUES = {
     "family": r"\b(sister|brother|mother|father|uncle|aunt|nephew|niece|cousin|wife|husband|son|daughter|parent|family|relative|grandmother|grandfather|godfather|godmother|godson|goddaughter|guardian)s?\b",
-    "works_for": r"work|employ|director|gardener|servant",
-    "friend": r"friend",
-    "teaches": r"teach|taught|lesson|instruct",
-    "owns": r"own|belong|possess",
-    "member": r"member|join|belong",
-    "ally": r"all(?:y|ies|iance)|support|aid|defend",
-    "conflict": r"fight|fought|clash|attack|argu|kill|duel|against|enem|hate|curse|threat",
+    # A leading boundary stops "said" matching "aid" and "down" matching "own".
+    "works_for": r"\b(?:work|employ|director|gardener|servant)",
+    "friend": r"\b(?:boy|girl)?friend",
+    "teaches": r"\b(?:teach|taught|lesson|instruct)",
+    "owns": r"\b(?:own|belong|possess)",
+    "member": r"\b(?:member|join|belong)",
+    "ally": r"\b(?:all(?:y|ies|iance)|support|aid|defend)",
+    "conflict": r"\b(?:fight|fought|clash|attack|argu|kill|duel|against|enem|hate|curse|threat)",
     "located": r"\b(?:at|near|in|on|inside|outside|from|beside|overlook\w*)\b",
-    "participates": r"took part|participat|attend|joined|played|competed",
+    "participates": r"\b(?:took part|participat|attend|joined|played|competed)",
 }
 
 
