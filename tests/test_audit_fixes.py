@@ -8,7 +8,7 @@ import pytest
 from test_optimized import Planner
 from test_workflow import create
 
-from hp_rag import gemini, optimized, web
+from hp_rag import gemini, indexes, optimized, web
 from hp_rag.config import Settings
 from hp_rag.generation import Answer
 from hp_rag.groq_provider import GroqModel
@@ -168,3 +168,25 @@ def test_web_choice_is_honored_despite_answer_task_override(tmp_path, monkeypatc
     monkeypatch.setattr(web, "Settings", Isolated)
     turn = web.Turn(conversation_id=uuid4(), question="Who?", provider="qwen")
     assert web.settings(turn).llm_provider == "qwen"
+
+
+@pytest.mark.parametrize(
+    "kind,runtime,readable",
+    [
+        ("graph", "0.40.26", ["0.40.26", "0.40.25"]),
+        ("raptor", "0.40.26", ["0.40.26", "0.40.25", "0.40.22"]),
+        ("graph", "0.40.27", ["0.40.27"]),
+    ],
+)
+def test_published_snapshots_stay_readable_after_ollama_patch(
+    tmp_path, monkeypatch, kind, runtime, readable
+):
+    def meta(version, digest="abc"):
+        identity = ("qwen3.5:4b-q4_K_M", digest, version)
+        return dict(kind=kind, models=dict(extraction=identity))
+
+    monkeypatch.setattr(indexes, "signature", lambda *a: meta(runtime))
+    cfg = Settings(_env_file=None, root=tmp_path)
+    keys = list(indexes.read_keys(cfg, None, kind, "build"))
+    assert keys == [indexes.publication_key("build", meta(v), 0) for v in readable]
+    assert indexes.publication_key("build", meta("0.40.25", "other"), 0) not in keys
