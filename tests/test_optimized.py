@@ -332,3 +332,70 @@ def test_trace_accepts_complex_verification_result():
     )
     assert events[-1]["metadata"]["verified"] is True
     assert events[-1]["metadata"]["partial"] is True
+
+
+def test_cut_off_local_reply_retries_with_full_budget(tmp_path):
+    from hp_rag.config import Settings
+    from hp_rag.providers import Ollama
+
+    llm = object.__new__(Ollama)
+    llm.cfg = Settings(_env_file=None, root=tmp_path, output_tokens=1024)
+    llm.stream_callback, llm.valid, llm.invalid = None, 0, 0
+    limits = []
+
+    def stream(messages, *, limit, **kwargs):
+        limits.append(limit)
+        if limit < 1024:
+            raise ValueError("Ollama did not complete within the output budget")
+        yield '{"supported": true, "reason": "ok", "follow_up": null}'
+
+    llm.stream = stream
+    assert llm.ask("Judge.", {}, Support, limit=512).supported
+    assert limits == [512, 1024]
+
+
+def test_drafting_model_sees_no_offsets_to_splice_into_ids():
+    from hp_rag.optimized import labeled
+
+    row = dict(id="abc", source_id="b1:c1", start=0, end=9, book_id=1, text="Mira ran.")
+    evidence, labels = labeled([row])
+    assert evidence == [dict(id="E1", book_id=1, text="Mira ran.")]
+    assert labels == {"E1": "abc"}
+
+
+@pytest.mark.parametrize(("before", "retry", "calls"), [(True, 1, 0), (False, 1, 1), (True, 0, 1)])
+def test_retry_keeps_earlier_support(before, retry, calls):
+    from hp_rag.optimized import build_nodes
+
+    asked = []
+
+    class Judge:
+        def ask(self, instruction, data, schema, **kwargs):
+            asked.append(data)
+            return Support(supported=False, follow_up=None, reason="changed its mind")
+
+    nodes, _, _ = build_nodes(
+        SimpleNamespace(output_tokens=1024),
+        [],
+        "test",
+        None,
+        None,
+        None,
+        Judge(),
+        None,
+        None,
+        SimpleNamespace(vector_name="test"),
+    )
+    result = nodes["assess"](
+        dict(
+            complex_path=True,
+            retry_count=retry,
+            active=[dict(query_id="retry-1" if retry else "1")],
+            part_context={"1": [dict(id="E1", text="Mira ran.")]},
+            analysis=dict(retrieval_queries=[dict(query_id="1", query="Who ran?")]),
+            assessments={"1": dict(supported=before, follow_up=None, reason="first")},
+            intents={"1": "fact"},
+        )
+    )
+    assert len(asked) == calls
+    assert result["missing"] == ([] if before and retry else ["1"])
