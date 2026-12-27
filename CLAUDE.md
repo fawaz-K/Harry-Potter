@@ -80,6 +80,6 @@ The target machine has a 6 GB GPU and about 14 GB RAM. `performance.lease` seria
 - `data/` (corpus, indexes, caches, run logs) is private and gitignored. Don't put book text in tests, logs, run reports or commits.
 - `evaluation/*.json` gold spans are tied to the supported omnibus edition's offsets.
 
-## Documentation caveat
+## Documentation
 
-`README.md` partly predates the optimized pipeline: it describes Qwen as the default and says there is no automatic provider fallback. For current defaults, trust `config.py` and `docs/pipeline.md`. Its phase and benchmark sections are historical records.
+For current defaults trust `config.py` and `docs/pipeline.md`. `docs/operations.md` holds detailed operating notes. `docs/history.md` is a dated record.
