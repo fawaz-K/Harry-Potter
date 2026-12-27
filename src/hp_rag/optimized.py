@@ -606,7 +606,6 @@ citations and claims of repeated events without evidence of repetition. Use only
             return
         # Complex answers are rendered only from independently verified statements.
         rows = s["accepted"]
-        missing = s["missing"]
         if not rows:
             a = Answer(
                 answer="I don’t have enough verified evidence to answer.",
@@ -615,6 +614,9 @@ citations and claims of repeated events without evidence of repetition. Use only
             )
             return dict(answer=a.model_dump(), references=[], verified=False)
         questions = s["analysis"]["retrieval_queries"]
+        # Derived from what was verified: a late failure can leave s["missing"] stale.
+        covered = {str(c["part"]) for c in rows}
+        missing = [q["query_id"] for q in questions if q["query_id"] not in covered]
         lines = [c["text"] for c in rows]
         if missing:
             lines.append(
@@ -631,6 +633,7 @@ citations and claims of repeated events without evidence of repetition. Use only
             references=citations(a, s["context"]),
             verified=True,
             partial=bool(missing),
+            missing=missing,
             failure="",
             failure_stage="",
         )
