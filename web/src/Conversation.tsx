@@ -1,0 +1,542 @@
+import { useEffect, useRef, useState } from 'react'
+import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import {
+  AlertCircle,
+  ArrowUpRight,
+  BookOpen,
+  Bot,
+  ChevronDown,
+  Clock3,
+  Copy,
+  Download,
+  GitFork,
+  History,
+  LoaderCircle,
+  MessageSquareText,
+  Network,
+  PanelRightOpen,
+  ScrollText,
+  SendHorizontal,
+  Sparkles,
+  UserRound,
+  Workflow,
+} from 'lucide-react'
+import {
+  colabBatch,
+  colabText,
+  copyForColab,
+  downloadBatch,
+  modes,
+  seconds,
+  strategyName,
+  type Mode,
+  type Source,
+  type Turn,
+} from './chat'
+
+export function ModeSelector({
+  mode,
+  change,
+  disabled,
+}: {
+  mode: Mode
+  change: (m: Mode) => void
+  disabled: boolean
+}) {
+  return (
+    <label className="mode">
+      <GitFork size={16} />
+      {modes[mode]}
+      <ChevronDown size={15} />
+      <select
+        aria-label="Retrieval strategy"
+        disabled={disabled}
+        value={mode}
+        onChange={(e) => change(e.target.value as Mode)}
+      >
+        {Object.entries(modes).map(([k, v]) => (
+          <option value={k} key={k}>
+            {v}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+
+export function Composer({
+  send,
+  busy,
+  mode,
+  change,
+  value,
+  setValue,
+}: {
+  send: (text: string) => void
+  busy: boolean
+  mode: Mode
+  change: (m: Mode) => void
+  value: string
+  setValue: (s: string) => void
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    if (ref.current) {
+      ref.current.style.height = 'auto'
+      ref.current.style.height = ref.current.scrollHeight + 'px'
+    }
+  }, [value])
+  useEffect(() => {
+    if (value) ref.current?.focus()
+  }, [value])
+  return (
+    <form
+      className="composer"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (!busy && value.trim()) {
+          send(value.trim())
+          setValue('')
+        }
+      }}
+    >
+      <textarea
+        rows={1}
+        ref={ref}
+        aria-label="Question"
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        maxLength={4000}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault()
+            e.currentTarget.form?.requestSubmit()
+          }
+        }}
+        placeholder="Ask about the Harry Potter books…"
+      />
+      <div className="bar">
+        <ModeSelector mode={mode} change={change} disabled={busy} />
+        <button
+          type="submit"
+          className="primary push"
+          disabled={busy || !value.trim()}
+          title="Send question"
+        >
+          {busy ? <LoaderCircle className="spin" /> : <SendHorizontal />}
+        </button>
+      </div>
+    </form>
+  )
+}
+
+const suggestions = [
+  [UserRound, 'In book 3, who teaches Harry the Patronus Charm?'],
+  [Network, 'How are Snape, Lily and Harry connected?'],
+  [ScrollText, 'Compare the opening settings of books 1 and 5.'],
+] as const
+function Welcome({ choose }: { choose: (s: string) => void }) {
+  return (
+    <div className="welcome">
+      <div className="emblem">
+        <BookOpen strokeWidth={1.7} size={46} />
+        <Sparkles size={20} />
+      </div>
+      <h1>Explore the seven books</h1>
+      <p>Ask a question to see the answer, its sources and the live workflow.</p>
+      <div className="suggestions">
+        {suggestions.map(([Icon, text]) => (
+          <button key={text} onClick={() => choose(text)}>
+            <Icon />
+            <span>{text}</span>
+            <ArrowUpRight />
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+const time = (ms: number) =>
+  new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+const working: Record<string, string> = {
+  question: 'Opening the index',
+  analyze: 'Understanding your question',
+  route: 'Choosing a search',
+  encode: 'Encoding queries',
+  hybrid: 'Searching the books',
+  raptor: 'Searching summaries',
+  graph: 'Exploring connections',
+  aggregate: 'Combining passages',
+  rerank: 'Reranking passages',
+  optimize: 'Building context',
+  assess: 'Checking evidence',
+  generate: 'Drafting an answer',
+  verify: 'Verifying citations',
+  correct: 'Refining the search',
+}
+
+type RetrievedChunk = {
+  id?: string
+  query?: string
+  book?: number
+  chapter?: number
+  title?: string
+  excerpt?: string
+  score?: number
+  rerank?: number
+}
+
+function EvidenceReview({ turn }: { turn: Turn }) {
+  const selected = new Map<string, Source>()
+  const searches: { stage: string; chunks: RetrievedChunk[] }[] = []
+  const assessments: unknown[] = []
+  const rejections: unknown[] = []
+  for (const event of turn.events) {
+    if (event.event !== 'stage_completed') continue
+    if (event.stage === 'optimize' && Array.isArray(event.metadata.passages)) {
+      for (const row of event.metadata.passages as Source[]) selected.set(row.id, row)
+    }
+    if (['hybrid', 'raptor', 'graph'].includes(event.stage) &&
+        Array.isArray(event.metadata.candidates)) {
+      searches.push({ stage: event.stage, chunks: event.metadata.candidates as RetrievedChunk[] })
+    }
+    if (event.stage === 'assess' && event.metadata.assessments) {
+      assessments.push(event.metadata.assessments)
+    }
+    if (event.stage === 'verify' && Array.isArray(event.metadata.rejections)) {
+      rejections.push(...event.metadata.rejections)
+    }
+  }
+  if (!selected.size && !searches.length && !assessments.length && !rejections.length) return null
+  return (
+    <details className="source">
+      <summary><BookOpen /> Retrieved evidence · {selected.size} selected passages <ChevronDown /></summary>
+      <p>Selected passages are the context given to the model. Search candidates may include
+        passages that were not selected or verified.</p>
+      {[...selected.values()].map((row) => (
+        <details className="source" key={row.id}>
+          <summary>{row.book_title} · Ch. {row.chapter_number} · {row.id} <ChevronDown /></summary>
+          <blockquote>{row.text}</blockquote>
+          <small>Characters {row.start}–{row.end}</small>
+        </details>
+      ))}
+      {searches.map(({ stage, chunks }, index) => (
+        <details className="source" key={stage + index}>
+          <summary>{strategyName(stage)} search · {chunks.length} candidates <ChevronDown /></summary>
+          {chunks.map((chunk, i) => (
+            <blockquote key={i}>
+              <strong>Book {chunk.book} · Ch. {chunk.chapter} · {chunk.id || 'candidate'}</strong>
+              <p>{chunk.excerpt}</p>
+              {chunk.score != null && <small>Score {chunk.score.toFixed(3)}</small>}
+            </blockquote>
+          ))}
+        </details>
+      ))}
+      {!!assessments.length && (
+        <details className="source">
+          <summary>Evidence assessments <ChevronDown /></summary>
+          <pre>{JSON.stringify(assessments, null, 2)}</pre>
+        </details>
+      )}
+      {!!rejections.length && (
+        <details className="source">
+          <summary>Verification rejections <ChevronDown /></summary>
+          <pre>{JSON.stringify(rejections, null, 2)}</pre>
+        </details>
+      )}
+    </details>
+  )
+}
+
+function Reply({
+  turn,
+  copied,
+  onCopy,
+  inspect,
+  selected,
+  retry,
+}: {
+  turn: Turn
+  copied: boolean
+  onCopy: (id: string) => void
+  inspect: () => void
+  selected: boolean
+  retry: () => void
+}) {
+  const latest = turn.events.at(-1)
+  const result = latest?.metadata.result
+  const summary = latest?.metadata.summary
+  const batch = colabBatch(turn)
+  const [blocked, setBlocked] = useState(false)
+  const error = turn.error || (result?.failure && result.answer)
+  const stage = turn.events.findLast((e) => e.event === 'stage_started')?.stage
+  return (
+    <article>
+      <div className="userBubble">
+        {turn.question}
+        <time>{time(turn.time)}</time>
+      </div>
+      <div className="answerRow">
+        <div className="avatar">
+          <Bot />
+        </div>
+        <div className="reply">
+          <div className={'bubble' + (error ? ' problem' : '')}>
+            {error ? (
+              <>
+                <AlertCircle />
+                {error}
+                <button onClick={retry}>Edit question</button>
+              </>
+            ) : result && turn.provider === 'colab' && batch ? (
+              <div aria-live="polite">
+                <strong>{copied ? 'Copied for Colab' : 'Ready for Colab'}</strong>
+                <p>
+                  {copied ? '' : 'Choose Copy for Colab below. '}
+                  Paste into the notebook’s “Paste to generate” box to run Qwen.
+                </p>
+                <details className="source">
+                  <summary>
+                    <BookOpen />
+                    Review {batch.evidence.length} excerpts
+                    <ChevronDown />
+                  </summary>
+                  {batch.evidence.map((row) => (
+                    <blockquote key={row.id}>
+                      <strong>
+                        {row.id} · {row.source}
+                      </strong>{' '}
+                      {row.text}
+                    </blockquote>
+                  ))}
+                </details>
+              </div>
+            ) : result ? (
+              <Markdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img']}>
+                {result.answer}
+              </Markdown>
+            ) : (
+              <>
+                <div className="working">
+                  <LoaderCircle className="spin" />
+                  {(stage && working[stage]) || 'Processing'}…{turn.draft && ' · Unverified draft'}
+                </div>
+                {turn.draft && <p>{turn.draft}</p>}
+              </>
+            )}
+            {result?.verified &&
+              result.sources.map((source, index) => (
+                <details key={source.id} className="source">
+                  <summary>
+                    <BookOpen />
+                    {result.sources.length > 1 && '[' + (index + 1) + '] '}
+                    {source.book_title} · Ch. {source.chapter_number}
+                    <ChevronDown />
+                  </summary>
+                  <strong>{source.chapter_title}</strong>
+                  <blockquote>
+                    {result.evidence.find((row) => row.id === source.id)?.text}
+                  </blockquote>
+                  <small>
+                    Characters {source.start}–{source.end} · {source.id}
+                  </small>
+                </details>
+              ))}
+            <EvidenceReview turn={turn} />
+          </div>
+          <div className="bar metadata">
+            {result && <time>{time(Date.parse(latest.timestamp))}</time>}
+            {summary && (
+              <details className="metrics">
+                <summary>
+                  <Clock3 />
+                  {seconds(latest.duration)} · {summary.passages} passages
+                  <ChevronDown />
+                </summary>
+                <dl>
+                  {[
+                    ['Retrieval', seconds(summary.retrieve)],
+                    ['Reranking', seconds(summary.rerank)],
+                    ['Generation', seconds(summary.generate)],
+                    ['First token', seconds(summary.first_token)],
+                    ['Search', summary.strategies.map(strategyName).join(' + ') || 'Skipped'],
+                    ['Profile', summary.performance?.profile || '—'],
+                    ['Resource queue', seconds(summary.performance?.resource_wait_s ?? null)],
+                    ['Qdrant queries', seconds(summary.performance?.native_query_s ?? null)],
+                    ['RAPTOR lookup', seconds(summary.performance?.raptor_lookup_s ?? null)],
+                    ['GraphRAG lookup', seconds(summary.performance?.graph_lookup_s ?? null)],
+                    [
+                      'Encoder',
+                      [summary.performance?.embed_device, summary.performance?.embed_precision]
+                        .filter(Boolean)
+                        .join(' ') || '—',
+                    ],
+                    [
+                      'Reranker',
+                      [summary.performance?.rerank_device, summary.performance?.rerank_precision]
+                        .filter(Boolean)
+                        .join(' ') || '—',
+                    ],
+                    [
+                      'Selected',
+                      summary.performance?.selected?.map(strategyName).join(' + ') || '—',
+                    ],
+                    ['Cited', summary.performance?.cited?.map(strategyName).join(' + ') || '—'],
+                    ['Cached searches', String(summary.performance?.search_hits ?? 0)],
+                    [
+                      'Pairs computed / reused',
+                      (summary.performance?.pairs_evaluated ?? 0) +
+                        ' / ' +
+                        (summary.performance?.pair_hits ?? 0),
+                    ],
+                    ['Cached answer', summary.performance?.answer_hits ? 'Yes' : 'No'],
+                    ['Embedding', seconds(summary.performance?.embed_compute_s ?? null)],
+                    ['Reranker compute', seconds(summary.performance?.rerank_compute_s ?? null)],
+                    ['LLM loading', seconds(summary.performance?.llm_load_s ?? null)],
+                    ['Prompt processing', seconds(summary.performance?.llm_prompt_s ?? null)],
+                    ['Decoding', seconds(summary.performance?.llm_decode_s ?? null)],
+                    ['Model', turn.model],
+                  ].map(([k, v]) => (
+                    <div key={k}>
+                      <dt>{k}</dt>
+                      <dd>{v}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </details>
+            )}
+            {batch && (
+              <button
+                onClick={async () => {
+                  const ok = await copyForColab(turn)
+                  setBlocked(!ok)
+                  onCopy(ok ? turn.id : '')
+                }}
+                title="Copy just this question and its excerpts. Paste in Colab to generate."
+              >
+                <Copy /> {copied ? 'Copy again' : 'Copy for Colab'}
+              </button>
+            )}
+            {copied && turn.provider !== 'colab' && (
+              <span role="status">Copied. Paste in Colab.</span>
+            )}
+            {blocked && batch && !copied && (
+              <label>
+                Clipboard blocked. Select this text and press Ctrl+C.
+                <textarea
+                  aria-label="Colab transfer text"
+                  readOnly
+                  onFocus={(e) => e.target.select()}
+                  value={colabText(batch)}
+                />
+              </label>
+            )}
+            {batch && (
+              <button
+                onClick={() => downloadBatch(batch, turn.id)}
+                title={`Save this question and ${batch.evidence.length} excerpts locally. Review the JSON before choosing it in the Colab upload cell.`}
+              >
+                <Download /> Colab JSON
+              </button>
+            )}
+            {turn.events.length > 0 && (
+              <button className={selected ? 'accent' : ''} onClick={inspect}>
+                <Workflow /> {selected ? 'Viewing trace' : 'View trace'}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </article>
+  )
+}
+
+type Props = {
+  copied: string
+  onCopy: (id: string) => void
+  turns: Turn[]
+  busy: boolean
+  inspect: (t: Turn) => void
+  selected?: string
+  openHistory: () => void
+  show?: () => void
+  send: (s: string) => void
+  mode: Mode
+  change: (m: Mode) => void
+  notice?: string
+}
+export function Conversation({
+  copied,
+  onCopy,
+  turns,
+  busy,
+  inspect,
+  selected,
+  openHistory,
+  show,
+  send,
+  mode,
+  change,
+  notice,
+}: Props) {
+  const [value, setValue] = useState('')
+  const log = useRef<HTMLDivElement>(null)
+  const stick = useRef(true)
+  useEffect(() => {
+    if (stick.current && log.current) log.current.scrollTop = log.current.scrollHeight
+  }, [turns])
+  return (
+    <section className="panel chat">
+      <div className="bar panelHead">
+        <MessageSquareText className="accent" />
+        <h2>Conversation</h2>
+        <button className="push" title="Chat history" onClick={openHistory}>
+          <History />
+          History
+        </button>
+        {show && (
+          <button className="collapse" title="Show workflow" onClick={show}>
+            <PanelRightOpen />
+          </button>
+        )}
+      </div>
+      <div
+        className="log"
+        ref={log}
+        onScroll={(e) => {
+          const el = e.currentTarget
+          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+        }}
+      >
+        {!turns.length ? (
+          <Welcome choose={setValue} />
+        ) : (
+          turns.map((t) => (
+            <Reply
+              copied={copied === t.id}
+              onCopy={onCopy}
+              key={t.id}
+              turn={t}
+              selected={t.id === selected}
+              inspect={() => inspect(t)}
+              retry={() => setValue(t.question)}
+            />
+          ))
+        )}
+      </div>
+      {notice && <div className="notice">{notice}</div>}
+      <Composer
+        busy={busy}
+        mode={mode}
+        change={change}
+        value={value}
+        setValue={setValue}
+        send={(q) => {
+          stick.current = true
+          send(q)
+        }}
+      />
+    </section>
+  )
+}

@@ -8,7 +8,7 @@ from test_chunks import Fake
 
 from hp_rag.config import Settings
 from hp_rag.ingest import load
-from hp_rag.models import BGE, CrossEncoder, Vector
+from hp_rag.models import BGE, CrossEncoder, Vector, release
 from hp_rag.storage import Store, ingest, inspect
 
 
@@ -52,6 +52,13 @@ def test_server(tmp_path, monkeypatch):
         "chapter_number",
         "parent_id",
     }
+    from hp_rag.migration import migrate, search_collection
+
+    cfg.vector_storage = "fp16"
+    candidate = migrate(client, cfg, report["build"], "fp16", report["points"], apply=True)
+    assert candidate["verified"] == 14
+    assert search_collection(client, cfg, report["build"]) == candidate["target"]
+    assert client.count(alias, exact=True).count == 14
 
 
 @pytest.mark.skipif(not os.getenv("HP_REAL_MODELS"), reason="requires pinned weights")
@@ -61,6 +68,8 @@ def test_real(tmp_path):
     texts = ["Mira opened the gate.", "Nova charted an island."]
     vectors = model.encode(texts)
     assert len(vectors) == 2 and vectors[0].sparse
+    assert np.allclose(model.dense_only(texts), [v.dense for v in vectors], rtol=1e-4, atol=1e-5)
     assert np.array_equal(model.encode(texts[:1])[0].dense, vectors[0].dense)
+    release(model)
     scores = CrossEncoder(cfg).scores([["Who opened the gate?", t] for t in texts])
     assert 1 >= scores[0] > scores[1] >= 0

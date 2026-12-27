@@ -171,7 +171,8 @@ def test_series_generation_reserves_the_same_larger_budget_as_context(tmp_path):
             return super().ask(instruction, data, schema, **kwargs)
 
     llm = Capture()
-    app = create(tmp_path, llm=llm, output_tokens=1024, series_output_tokens=4096)
+    app = create(tmp_path, llm=llm, output_tokens=1024, series_output_tokens=4096,
+                 local_context=8192)
     text = "How did Mira develop throughout the seven books?"
     assert app.run(text, "series")["verified"]
     assert llm.limit == answer_limit(app.cfg, text) == 4096

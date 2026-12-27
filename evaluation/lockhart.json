@@ -1,0 +1,18 @@
+{
+  "version": "99c5c73acd81f7f561816d2ca4ef87d619874b68ee083de9845229a4cdac9a04",
+  "questions": [{
+    "id": 301,
+    "split": "dev",
+    "type": "profile",
+    "question": "Who is Gilderoy Lockhart, how did he become famous, what was the truth behind his accomplishments, and what ultimately happened to him?",
+    "reference": "Lockhart was a celebrity author and Defence Against the Dark Arts teacher. He claimed other people's achievements in his books and used Memory Charms on them. His own charm backfired through Ron's damaged wand, leaving him with memory loss and later in St Mungo's.",
+    "books": [], "chapters": [], "domain": "in_domain", "history": [],
+    "spans": [
+      {"source_id":"b2:c4","start":27740,"end":28280},
+      {"source_id":"b2:c16","start":21280,"end":21930},
+      {"source_id":"b2:c16","start":29930,"end":30180},
+      {"source_id":"b2:c18","start":6700,"end":6825},
+      {"source_id":"b5:c23","start":32950,"end":33300}
+    ]
+  }]
+}
