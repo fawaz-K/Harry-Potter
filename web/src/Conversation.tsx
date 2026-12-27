@@ -37,6 +37,7 @@ import {
 } from './chat'
 import { Archivist, poseOf } from './Archivist'
 import { Grounds } from './Grounds'
+import { spoken, VoiceChat } from './VoiceChat'
 
 export function ModeSelector({
   mode,
@@ -133,7 +134,7 @@ function Mic({ add }: { add: (text: string) => void }) {
       {failed && <span role="status">{failed}</span>}
       <button
         type="button"
-        className={'push' + (recording ? ' recording' : '')}
+        className={recording ? 'recording' : ''}
         aria-pressed={recording}
         disabled={state === 'starting' || state === 'transcribing'}
         onClick={recording ? () => recorder.current?.stop() : start}
@@ -153,6 +154,7 @@ function Mic({ add }: { add: (text: string) => void }) {
 
 export function Composer({
   speech,
+  speak,
   send,
   busy,
   mode,
@@ -161,6 +163,7 @@ export function Composer({
   setValue,
 }: {
   speech?: boolean
+  speak: (text: string) => Promise<Turn | undefined>
   send: (text: string) => void
   busy: boolean
   mode: Mode
@@ -169,6 +172,7 @@ export function Composer({
   setValue: Dispatch<SetStateAction<string>>
 }) {
   const ref = useRef<HTMLTextAreaElement>(null)
+  const [talking, setTalking] = useState(false)
   useEffect(() => {
     if (ref.current) {
       ref.current.style.height = 'auto'
@@ -206,7 +210,8 @@ export function Composer({
       />
       <div className="bar">
         <ModeSelector mode={mode} change={change} disabled={busy} />
-        {speech && (
+        {speech && <VoiceChat on={talking} toggle={setTalking} busy={busy} send={speak} />}
+        {speech && !talking && (
           <Mic add={(text) => setValue((v) => (v ? v + ' ' + text : text).slice(0, 4000))} />
         )}
         <button
@@ -386,12 +391,6 @@ function EvidenceReview({ turn }: { turn: Turn }) {
     </details>
   )
 }
-
-// Bracketed passage IDs and Markdown symbols must not be read aloud.
-const spoken = (text: string) =>
-  text
-    .replace(/\s*\[[^\]]*\d[^\]]*\]|[*_`#>|]/g, '')
-    .slice(0, 5000)
 
 function Speak({ text }: { text: string }) {
   const [url, setUrl] = useState('')
@@ -650,7 +649,7 @@ type Props = {
   selected?: string
   openHistory: () => void
   show?: () => void
-  send: (s: string) => void
+  send: (s: string) => Promise<Turn | undefined>
   mode: Mode
   change: (m: Mode) => void
   notice?: string
@@ -721,6 +720,10 @@ export function Conversation({
       <Companion turn={turns.at(-1)} typed={value} busy={busy} />
       <Composer
         speech={speech}
+        speak={(q) => {
+          stick.current = true
+          return send(q)
+        }}
         busy={busy}
         mode={mode}
         change={change}
