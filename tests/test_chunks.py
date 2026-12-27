@@ -42,7 +42,7 @@ def test_offline_cache_and_limits(tmp_path):
     cfg = Settings(root=tmp_path, gemini_enabled=False, daily_limit=1)
     g = Gemini(cfg)
     with pytest.raises(RuntimeError, match="disabled"):
-        g.count("test")
+        g.connect()
     g.client = object()
     assert g.cached(["key"], lambda: 3) == 3
     assert Gemini(cfg).cached(["key"], lambda: 0) == 3

@@ -81,7 +81,7 @@ def config():
         performance_profile=cfg.performance_profile,
         default="colab"
         if getattr(app.state, "colab_default", False)
-        else cfg.provider_for("answer"),
+        else cfg.llm_provider,
         raptor=cfg.raptor_enabled,
         graph=cfg.graph_enabled,
         sample=cfg.index_sample,
@@ -98,7 +98,7 @@ def settings(turn):
         options["performance_profile"] = turn.performance_profile
     if turn.provider == "colab":
         options.update(offline=True, llm_provider="qwen", task_providers={}, release_models=True)
-    elif turn.provider != base.provider_for("answer"):
+    elif turn.provider != base.llm_provider:
         options.update(
             llm_provider=turn.provider,
             task_providers={**base.task_providers, "answer": turn.provider},

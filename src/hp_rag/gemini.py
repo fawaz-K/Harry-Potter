@@ -208,13 +208,12 @@ class RemoteModel:
                 self.backoff_seconds += delay
 
     def cached(self, key, fn):
-        kind = "tokens" if key[0] == "count" else "generation"
         key = digest(key)
         row = self.db.execute("SELECT v FROM cache WHERE k=?", (key,)).fetchone()
         if row:
             return json.loads(row[0])
         self.connect()
-        result = self.request(fn, kind=kind)
+        result = self.request(fn)
         with self.db:
             self.db.execute("INSERT OR REPLACE INTO cache VALUES(?,?)", (key, json.dumps(result)))
         return result
@@ -269,19 +268,16 @@ class Gemini(RemoteModel):
                 self.db.execute("INSERT OR REPLACE INTO cache VALUES(?,?)", (key, str(time.time())))
         self.client = client
 
-    def count(self, text, model=None):
-        model = model or self.cfg.gemini_flash
-        return self.cached(
-            ["count", model, text],
-            lambda: self.client.models.count_tokens(model=model, contents=text).total_tokens,
-        )
+    def count(self, text):
+        # Local estimate: counting over the API would spend the request limits.
+        return 32 + (len(text.encode("utf-8")) + 2) // 3
 
     def ask(self, instruction, data, schema, flash=False, limit=None):
         model = self.cfg.gemini_flash if flash else self.cfg.gemini_lite
         text = prompt(instruction, data)
         limit = limit or self.cfg.output_tokens
         if self.guard:
-            self.guard(self.count(text, model) + limit)
+            self.guard(self.count(text) + limit)
 
         def call():
             response = self.client.models.generate_content(
