@@ -324,6 +324,30 @@
         }
       ],
       "domain": "in_domain"
+    },
+    {
+      "id": 18,
+      "split": "dev",
+      "type": "relationship",
+      "question": "In book 1 chapter 1, how is Mrs. Potter related to Mrs. Dursley?",
+      "reference": "They are sisters.",
+      "spans": [{"source_id":"b1:c1","start":926,"end":963}],
+      "books": [1],
+      "chapters": [1],
+      "history": [],
+      "domain": "in_domain"
+    },
+    {
+      "id": 19,
+      "split": "dev",
+      "type": "summary",
+      "question": "Summarize the Dursleys' attitude to strange things at the opening of book 1 chapter 1.",
+      "reference": "They are proud of being normal and reject anything strange or mysterious.",
+      "spans": [{"source_id":"b1:c1","start":0,"end":258}],
+      "books": [1],
+      "chapters": [1],
+      "history": [],
+      "domain": "in_domain"
     }
   ]
 }

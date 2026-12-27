@@ -15,14 +15,17 @@ from .conversation import saver
 from .evaluation import aggregate, dataset, grade, manifest, metrics, ranked, usage
 from .gemini import GeminiDisabledError, QuotaError
 from .orchestration import Assistant
+from .providers import task
 
 
 class Intent(BaseModel):
     preserved: bool
 
 
-def score(app, q, llm, model):
+def score(app, q, llm, model, *, judge=True):
     result = app.run(q["question"], str(uuid.uuid4()), q["history"])
+    if judge:
+        llm = task(llm, "evaluation")
     if result["failure"]:
         return dict(failure=result["failure"])
     a = result["analysis"]
@@ -33,18 +36,22 @@ def score(app, q, llm, model):
         filters_correct=set(q["books"]) == {b for f in filters for b in f["book_ids"]}
         and set(q["chapters"]) == {ch for f in filters for ch in f["chapter_numbers"]},
         abstention_correct=(not result["verified"]) == (not q["spans"]),
+        partial=result.get("partial", False),
+        verified_complete=result["verified"] and not result.get("partial", False),
         trace=result["trace"],
         stage_seconds=result["timings"],
+        performance=result.get("performance", {}),
         citations=refs,
         answer=result["answer"]["answer"],
         analysis=a,
     )
-    row["intent_preserved"] = llm.ask(
-        "Does this analysis preserve the user's intent, references and scope without adding facts?",
-        dict(question=q["question"], analysis=a, history=q["history"]),
-        Intent,
-        flash=True,
-    ).preserved
+    if judge:
+        row["intent_preserved"] = llm.ask(
+            "Does this analysis preserve the user's intent, references and scope without adding facts?",
+            dict(question=q["question"], analysis=a, history=q["history"]),
+            Intent,
+            flash=True,
+        ).preserved
     for label, rows, k in [
         ("retrieval", ranked(result["candidates"], "rank"), 30),
         ("rerank", ranked(result["selected"], "rerank"), 5),
@@ -57,7 +64,7 @@ def score(app, q, llm, model):
         row["citation_accuracy"] = sum(
             metrics([r], q["spans"], 1)["precision"] for r in refs
         ) / max(1, len(refs))
-        if result["verified"]:
+        if judge and result["verified"]:
             row.update(asyncio.run(grade(llm, model, q, row["answer"], result["context"])))
     return row
 
@@ -70,7 +77,9 @@ def execute(args, cfg, version, chapters, name, client, store, model, llm, ranke
         session = ChatSession(
             model,
             ranker,
-            preload=cfg.device.startswith("cuda") and os.getenv("HF_HUB_OFFLINE") == "1",
+            preload=not cfg.release_models
+            and cfg.device.startswith("cuda")
+            and os.getenv("HF_HUB_OFFLINE") == "1",
         )
     app = Assistant(
         cfg,
@@ -114,6 +123,16 @@ def execute(args, cfg, version, chapters, name, client, store, model, llm, ranke
                             thread=args.thread,
                             **result["answer"],
                             sources=result["references"],
+                            performance=result["performance"],
+                            partial=result.get("partial", False),
+                            strategies=sorted(
+                                {
+                                    kind
+                                    for item in result["candidates"].values()
+                                    for m in item["matches"].values()
+                                    for kind in m.get("ranks", {"hybrid": m["rank"]})
+                                }
+                            ),
                             failure=result["failure"],
                             failure_stage=result["failure_stage"],
                         ),

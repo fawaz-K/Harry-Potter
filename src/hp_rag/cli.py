@@ -9,20 +9,31 @@ from pathlib import Path
 from qdrant_client import QdrantClient
 
 from .config import COLLECTION, Settings
-from .gemini import Gemini
 from .ingest import load
 from .models import BGE, CrossEncoder
-from .openai_provider import OpenAIModel
+from .providers import Providers
 from .storage import Store, build_id, ingest, inspect
 
 
 def build_parser():
     parser = argparse.ArgumentParser(prog="hp-rag")
+    parser.add_argument("--provider", choices=["qwen", "ollama", "openai", "gemini", "groq", "nvidia"])
+    parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--profile", choices=["accuracy", "balanced", "fast", "benchmark"])
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("prepare").add_argument("pdf", type=Path)
     sub.add_parser("validate")
     sub.add_parser("reset").add_argument("thread")
     sub.add_parser("new")
+    sub.add_parser("storage")
+    migration = sub.add_parser("migrate")
+    migration.add_argument("variant", choices=["fp16", "colbert16"])
+    migration.add_argument("--apply", action="store_true")
+    maintenance = sub.add_parser("maintain")
+    maintenance.add_argument("kind", choices=["threads", "auxiliary", "vectors"])
+    maintenance.add_argument("--apply", action="store_true")
+    index = sub.add_parser("index")
+    index.add_argument("kind", choices=["raptor", "graph", "both"])
     for name in ("ingest", "inspect", "status"):
         sub.add_parser(name)
     for name in ("query", "chat"):
@@ -30,21 +41,61 @@ def build_parser():
         if name == "query":
             cmd.add_argument("question")
         cmd.add_argument("--thread", default=str(uuid.uuid4()))
+        cmd.add_argument("--stream-draft", action="store_true")
     evaluate = sub.add_parser("evaluate")
     evaluate.add_argument("questions", type=Path)
     evaluate.add_argument("--split", choices=["dev", "test"], default="dev")
+    bench = sub.add_parser("benchmark")
+    bench.add_argument("questions", type=Path)
+    bench.add_argument("--split", choices=["dev", "test"], default="dev")
+    bench.add_argument("--ids", nargs="+", type=int)
+    bench.add_argument("--experiments", nargs="+", choices=list("ABCDEF"), default=list("BCDEF"))
+    bench.add_argument("--cold-vectors", action="store_true")
+    bench.add_argument("--share-scores", action="store_true")
+    bench.add_argument("--storage", choices=["fp32", "fp16", "colbert16"])
+    bench.add_argument("--colbert-pool", type=int)
     return parser
 
 
 def main():
     parser = build_parser()
     args = parser.parse_args()
-    cfg = Settings()
+    overrides = {}
+    if getattr(args, "storage", None):
+        overrides["vector_storage"] = args.storage
+    if getattr(args, "colbert_pool", None) is not None:
+        overrides["colbert_pool"] = args.colbert_pool
+    if args.profile:
+        overrides["performance_profile"] = args.profile
+    if args.command in ("benchmark", "evaluate"):
+        overrides["workload"] = "evaluation"
+    elif args.command in ("ingest", "index"):
+        overrides.update(workload="index", embed_fp16=False, cold_vectors=False)
+    if args.provider:
+        overrides["llm_provider"] = args.provider
+    elif args.command == "index" or args.offline:
+        overrides["llm_provider"] = "qwen"
+    if args.offline:
+        overrides["offline"] = True
+    cfg = Settings(**overrides)
+    if args.command == "benchmark" and (
+        args.cold_vectors or cfg.performance_profile == "benchmark"
+    ):
+        cfg.cold_vectors = True
     logging.basicConfig(format="%(message)s", level=logging.WARNING)
     logging.getLogger("hp_rag").setLevel(logging.INFO)
     cfg.root.mkdir(parents=True, exist_ok=True)
     folder = cfg.root / "corpus"
     cmd = args.command
+    if cmd in ("storage", "maintain"):
+        from .maintenance import maintain, usage
+
+        print(
+            json.dumps(
+                usage(cfg) if cmd == "storage" else maintain(cfg, args.kind, args.apply), indent=2
+            )
+        )
+        return
     if cmd == "new":
         print(uuid.uuid4())
         return
@@ -104,7 +155,10 @@ def main():
         run.mkdir(parents=True)
         meta = manifest(cfg, version, build=name, mode=cmd)
         (run / "manifest.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
-        report = ingest(client, store, BGE(cfg), cfg, version, chapters)
+        from .performance import lease
+
+        with lease(cfg):
+            report = ingest(client, store, BGE(cfg), cfg, version, chapters)
         (run / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         print(json.dumps(report))
         return
@@ -116,17 +170,56 @@ def main():
     if cmd == "inspect":
         print(json.dumps(inspect(client, store, name, version, chapters)))
         return
+    if cmd == "migrate":
+        from .migration import migrate
+        from .performance import lease
+
+        cfg.workload = "index"
+        try:
+            with lease(cfg):
+                report = inspect(client, store, name, version, chapters)
+                print(
+                    json.dumps(
+                        migrate(
+                            client, cfg, name, args.variant, report["points"], apply=args.apply
+                        ),
+                        indent=2,
+                    )
+                )
+        finally:
+            client.close()
+            store.db.close()
+        return
+    import sys
+
     from .runtime import execute
 
-    llm = OpenAIModel(cfg) if cfg.llm_provider == "openai" else Gemini(cfg)
+    callback = None
+    if getattr(args, "stream_draft", False):
+        print("Unverified draft stream (final verified JSON on stdout)", file=sys.stderr)
+
+        def callback(piece):
+            print(piece, end="", file=sys.stderr, flush=True)
+
+    llm = Providers(cfg, callback)
     try:
-        if cfg.llm_provider == "openai":
-            llm.connect()
+        if cmd == "benchmark":
+            from .benchmark import compare
+
+            compare(args, cfg, version, chapters, name, client, store)
+            return
+        if cmd == "index":
+            from .indexes import leaves, publish
+
+            rows = leaves(client, name, chapters, version, cfg.index_sample)
+            for kind in ("raptor", "graph") if args.kind == "both" else [args.kind]:
+                print(json.dumps(publish(cfg, llm, BGE(cfg), kind, name, rows)), flush=True)
+            return
         execute(args, cfg, version, chapters, name, client, store, BGE(cfg), llm, CrossEncoder(cfg))
     finally:
-        llm.db.close()
-        if llm.client is not None:
-            llm.client.close()
+        llm.close()
+        client.close()
+        store.db.close()
 
 
 if __name__ == "__main__":

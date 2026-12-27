@@ -9,14 +9,12 @@ from zipfile import ZipFile
 import pytest
 from sample_books import fixture
 from test_storage import Encoder
-from test_workflow import Mock, create
+from test_workflow import Verdict
 
 from hp_rag.config import Settings
 from hp_rag.evaluation import grade
 from hp_rag.gemini import Gemini, QuotaError
-from hp_rag.generation import Verdict
 from hp_rag.ingest import load
-from hp_rag.orchestration import Bridge
 
 
 def test_epub(tmp_path):
@@ -77,40 +75,14 @@ def test_sdk_disabled_and_cache(tmp_path, monkeypatch):
                 text='{"supported":true}', usage_metadata=SimpleNamespace(total_token_count=10)
             )
 
-        def count_tokens(self, **kwargs):
-            calls.append(kwargs["model"])
-            return SimpleNamespace(total_tokens=5)
-
     monkeypatch.setattr(genai, "Client", lambda **kw: SimpleNamespace(models=API()))
     cfg = Settings(root=tmp_path, gemini_enabled=True, gemini_api_key="synthetic-test-only", rpm=20)
     assert "synthetic-test-only" not in cfg.model_dump_json()
     g = Gemini(cfg)
     for _ in range(2):
         assert g.ask("verify", {}, Verdict).supported
-        assert g.count("count me") == 5
-    assert calls[-2:] == [cfg.gemini_lite, cfg.gemini_flash] and len(calls) == 4
-
-
-def test_verified_hop(tmp_path):
-    class Hop(Mock):
-        bridged = False
-
-        def ask(self, instruction, data, schema, **kwargs):
-            if schema == Verdict and not self.bridged:
-                return Verdict(
-                    supported=False,
-                    missing=["place"],
-                    follow_up="Where did Mira go?",
-                    basis_ids=[data["evidence"][0]["id"]],
-                )
-            if schema == Bridge:
-                self.bridged = True
-                return Bridge(supported=True)
-            return super().ask(instruction, data, schema, **kwargs)
-
-    app = create(tmp_path, llm=Hop())
-    result = app.run("Who carried a key, and where?", "hop")
-    assert result["verified"] and result["hops"] == 2 and app.llm.bridged
+        assert g.count("count me") == 35
+    assert calls[-1] == cfg.gemini_lite and len(calls) == 3
 
 
 def test_ragas_with_mock_judge():
