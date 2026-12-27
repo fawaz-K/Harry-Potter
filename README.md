@@ -1,6 +1,6 @@
 # Harry Potter Advanced RAG Assistant
 
-Ask about the seven novels, follow up in the same conversation and inspect the original book and chapter behind each answer. Qwen via local Ollama is the new development default. Generic Ollama, Gemini and OpenAI share the same query, evidence and verification pipeline. The original hybrid search works on its own. Optional RAPTOR and GraphRAG indexes help locate passages.
+Ask about the seven novels, follow up in the same conversation and inspect the original book and chapter behind each answer. Groq is the default provider, with NVIDIA, Gemini and local Ollama as fallbacks. Local Qwen, generic Ollama and OpenAI are also supported, and all providers share the same query, evidence and verification pipeline. The original hybrid search works on its own. Optional RAPTOR and GraphRAG indexes help locate passages.
 
 **Validation status** The existing seven-book hybrid index passed inspection. Both auxiliary indexes have been built and queried on a 14-passage pilot. Full-corpus auxiliary coverage and quality remain unverified. See [local evaluation](#local-evaluation).
 
@@ -27,7 +27,7 @@ Open [the dashboard](http://127.0.0.1:8791). Uvicorn serves the compiled site wh
 
 ### Use the dashboard
 
-* Choose the provider and configured model in the header. The default follows the configured answer profile, normally Qwen. Settings and the composer share the retrieval selector. Settings also switches the theme.
+* Choose the provider and configured model in the header. The default follows the configured answer profile, normally Groq. Settings and the composer share the retrieval selector. Settings also switches the theme.
 * Press Enter to ask or Shift+Enter for a new line. Local Ollama profiles stream a provisional draft. Verification can revise or discard it. Structured Gemini and OpenAI calls retain their existing cache and return a complete response. The final answer replaces any draft.
 * Expand a citation for its chapter, passage and character offsets. Expand the time below a reply for total, retrieval, reranking, generation, first answer token, passage count, strategies and model. A dash means no measurement was available.
 * Use **View trace** to revisit a turn. Select a node to see its measured runs and expand records to inspect queries, scores, graph links, tree summaries or evidence. Drag the canvas, zoom, use the minimap, fit the architecture or reset to 100%. Drag the divider or use its arrow keys. The workflow can fill the window or collapse. Narrow screens switch between tabs.
@@ -69,7 +69,7 @@ The [FastAPI adapter](src/hp_rag/web.py) opens [the existing text interface](src
 }
 ~~~
 
-Providers are `qwen`, `ollama`, `gemini` and `openai`. Strategies are `auto`, `hybrid`, `raptor`, `graph` and `both`. Questions accept 1–4,000 characters. HTTP 400 indicates a disabled profile and 422 indicates invalid input.
+Providers are `qwen`, `ollama`, `gemini`, `openai`, `groq` and `nvidia`. Strategies are `auto`, `hybrid`, `raptor`, `graph` and `both`. Questions accept 1–4,000 characters. HTTP 400 indicates a disabled profile and 422 indicates invalid input.
 
 Each SSE data record is one JSON object. Ignore keepalive comments. [Tracing](src/hp_rag/tracing.py) selects execution metadata without serializing prompts, keys or hidden model reasoning.
 
@@ -143,7 +143,7 @@ If you already installed the project, activate its virtual environment and run `
 
 ### 2. Configure the API provider
 
-Open `.env` and choose a profile. Shell settings override the file. Existing installations keep their choice. The CLI accepts `--provider qwen|ollama|gemini|openai` before the command. `--offline` selects Qwen unless an explicit provider flag is given. The `index` command defaults to Qwen even with a legacy cloud chat configuration. Never put real keys in `.env.example`.
+Open `.env` and choose a profile. Shell settings override the file. Existing installations keep their choice. The CLI accepts `--provider qwen|ollama|gemini|openai|groq|nvidia` before the command. `--offline` selects Qwen unless an explicit provider flag is given. The `index` command defaults to Qwen even with a legacy cloud chat configuration. Never put real keys in `.env.example`.
 
 **Local Qwen on Windows**
 
@@ -171,9 +171,20 @@ DEVICE=cpu
 RELEASE_MODELS=true
 ~~~
 
-For **generic Ollama**, choose `LLM_PROVIDER=ollama` and `OLLAMA_MODEL=llama3.2:latest` or another locally installed chat model with JSON schema support. Both profiles use the same [chat API](https://docs.ollama.com/api/chat) and [structured outputs](https://docs.ollama.com/capabilities/structured-outputs). The client accepts loopback HTTP only, ignores proxies, checks local model identity and rejects remote models. For additional isolation set `OLLAMA_NO_CLOUD=1` on the Ollama server and restart it. `OFFLINE=true` blocks external LLM adapters including task overrides. Pre-cache BGE weights and set `HF_HUB_OFFLINE=1` to avoid model downloads. No automatic provider or model fallback occurs.
+For **generic Ollama**, choose `LLM_PROVIDER=ollama` and `OLLAMA_MODEL=llama3.2:latest` or another locally installed chat model with JSON schema support. Both profiles use the same [chat API](https://docs.ollama.com/api/chat) and [structured outputs](https://docs.ollama.com/capabilities/structured-outputs). The client accepts loopback HTTP only, ignores proxies, checks local model identity and rejects remote models. For additional isolation set `OLLAMA_NO_CLOUD=1` on the Ollama server and restart it. `OFFLINE=true` blocks external LLM adapters including task overrides. Pre-cache BGE weights and set `HF_HUB_OFFLINE=1` to avoid model downloads. `LLM_FALLBACKS` lists the providers tried in order after `LLM_PROVIDER` fails. A local `LLM_PROVIDER` drops every cloud fallback, so choosing Qwen or Ollama never sends text to a cloud service.
 
 **Cloud profiles** require `OFFLINE=false`. The chosen service receives the task inputs, including questions, conversation context and book excerpts. Cloud indexing can send the entire corpus and incur charges. Choose it only with appropriate authorization.
+
+**Groq (default) and NVIDIA**
+
+~~~dotenv
+LLM_PROVIDER=groq
+LLM_FALLBACKS=["nvidia","gemini","ollama"]
+GROQ_API_KEY=your_groq_api_key
+NVIDIA_API_KEY=your_nvidia_api_key
+~~~
+
+Models come from `GROQ_MODEL` and `NVIDIA_MODEL`. A fallback without a key is skipped. When a local fallback limits the context window, `CLOUD_CONTEXT` sizes cloud prompts.
 
 **Gemini Developer API**
 
@@ -508,6 +519,17 @@ hp-rag maintain threads
 Each command requires `--apply` to change files. The vectors operation removes only legacy hash-named NPZ cache files directly under the vector folder. It leaves query arrays and index checkpoints alone. Auxiliary maintenance checks every record and compresses eligible snapshots and work without discarding checkpoints. Thread maintenance keeps the latest `RETAIN_CHECKPOINTS=20` graph checkpoints per thread and namespace, including the latest conversation state. Older replay points and their pending writes are pruned. A checkpoint represents a graph step, so this number differs from a turn count.
 
 Both database operations create an integrity-checked SQLite backup under `data/backups` before changes and run VACUUM afterward. Allow space for the backup and temporary database. For recovery, stop all users of the database, preserve the current database and its WAL/SHM files together, then restore the backup under the original database filename. Backups remain private and consume space until archived.
+
+### Qdrant snapshots
+
+The index takes hours to rebuild. With Qdrant running, preview and then create a snapshot of the published collection:
+
+~~~powershell
+.\.venv\Scripts\python.exe scripts\snapshot_index.py
+.\.venv\Scripts\python.exe scripts\snapshot_index.py --apply
+~~~
+
+Qdrant writes it to its own snapshot folder on the same disk, so copy it elsewhere to survive a disk failure. `data/parents.sqlite`, `data/auxiliary.sqlite` and the lexical `.fts` file are not included; copy them with it.
 
 ### Paired comparison (23)
 
