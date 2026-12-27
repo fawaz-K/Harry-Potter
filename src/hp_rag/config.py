@@ -126,6 +126,9 @@ class Settings(BaseSettings):
             self.local and self.summary_tokens >= self.local_context
         ):
             raise ValueError("SUMMARY_TOKENS must leave space for source text")
+        # Choosing a local model must never send text to a cloud fallback.
+        if self.llm_provider in LOCAL:
+            self.llm_fallbacks = [p for p in self.llm_fallbacks if p in LOCAL]
         if self.local:
             if "release_models" not in self.model_fields_set:
                 self.release_models = True
@@ -175,6 +178,8 @@ class Settings(BaseSettings):
     min_fraction: float = Field(0.6, gt=0, le=1)
     concurrency: PositiveInt = 4
     context_window: PositiveInt = 16384
+    # Prompt budget for cloud models when a local fallback clamps context_window.
+    cloud_context: PositiveInt = 6144
     output_tokens: PositiveInt = 1024
     series_output_tokens: PositiveInt = 4096
     retries: int = Field(2, ge=0, le=2)

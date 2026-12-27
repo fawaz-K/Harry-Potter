@@ -40,7 +40,7 @@ def profiles(cfg):
     models = dict(
         qwen=cfg.qwen_model,
         ollama=cfg.ollama_model,
-        gemini=cfg.gemini_flash,
+        gemini=cfg.gemini_lite,
         openai=cfg.openai_model,
         groq=cfg.groq_model,
         nvidia=cfg.nvidia_model,

@@ -172,6 +172,11 @@ class RemoteModel:
                 code = getattr(exc, "code", None)
                 status = getattr(exc, "status_code", None) or code
                 limited = status == 429
+                # With a fallback waiting, retrying a hung provider burns the question budget.
+                if self.fail_fast and any(
+                    isinstance(e, httpx.TimeoutException) for e in (exc, exc.__cause__)
+                ):
+                    raise ConnectionError(f"{self.provider} request timed out") from None
                 if limited and self.fail_fast:
                     raise QuotaError(f"{self.provider} rate limit reached.") from None
                 if limited and (

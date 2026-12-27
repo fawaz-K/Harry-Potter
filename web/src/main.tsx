@@ -130,11 +130,11 @@ function App() {
   }
   const profile = providers[provider] + ' · ' + model
   const clamp = (n: number) => resize(Math.min(69, Math.max(32, n)))
+  const remote = ['openai', 'gemini', 'groq', 'nvidia']
   const cloud =
-    provider === 'openai' ||
-    provider === 'gemini' ||
+    remote.includes(provider) ||
     Object.entries(cfg?.overrides || {}).some(
-      ([task, k]) => task !== 'answer' && ['openai', 'gemini'].includes(k),
+      ([task, k]) => task !== 'answer' && remote.includes(k),
     )
   return (
     <div className={'app' + (dark ? ' dark' : '')}>
