@@ -211,8 +211,9 @@ class Trace:
             if label == "correct":
                 data.update(queries=result.get("active", []))
         elif label == "generate":
-            events = getattr(getattr(llm, "pool", {}).get(self.profile["provider"]), "events", [])
-            if events and events[-1]["schema"] == "Answer":
+            used = getattr(llm, "last_provider", self.profile["provider"])
+            events = getattr(getattr(llm, "pool", {}).get(used), "events", [])
+            if events and events[-1]["schema"] in ("Answer", "Bundle"):
                 data.update(output_tokens=events[-1]["outputs"], first_content=events[-1]["first"])
             data.update(first_answer_token=self.first)
         self.stop(label, **data)
@@ -225,6 +226,12 @@ class Trace:
         except ValueError:
             return
         text = data.get("answer") if isinstance(data, dict) else None
+        if isinstance(data, dict) and isinstance(data.get("statements"), list):
+            text = " ".join(
+                s["text"]
+                for s in data["statements"]
+                if isinstance(s, dict) and isinstance(s.get("text"), str)
+            )
         if not isinstance(text, str) or text == self.draft:
             return
         if self.first is None and text:
