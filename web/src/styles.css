@@ -212,7 +212,9 @@ header {
 .profile svg {
   margin-left: 14px;
 }
-select {
+/* Only the selects laid invisibly over a styled label. */
+.profile select,
+.mode select {
   position: absolute;
   inset: 0;
   opacity: 0;
