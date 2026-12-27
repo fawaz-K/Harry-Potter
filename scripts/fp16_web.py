@@ -50,6 +50,8 @@ def main():
         GRAPH_ENABLED="false",
         INDEX_SAMPLE="0",
         QDRANT_URL="http://127.0.0.1:6333",
+        # Passages must not reach a provider this launcher was not asked for.
+        LLM_FALLBACKS='["ollama"]',
     )
     if args.gemini:
         # Preserve the model identities used to publish the local indexes.

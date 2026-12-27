@@ -47,6 +47,8 @@ type Result = {
 type Summary = {
   performance?: {
     profile?: string
+    answered_by?: string
+    llm_requests?: { stage: string; provider: string }[]
     resource_wait_s?: number
     embed_device?: string
     embed_precision?: string

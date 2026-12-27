@@ -12,10 +12,12 @@ from hp_rag import colab, gemini, indexes, optimized, web
 from hp_rag.config import Settings
 from hp_rag.generation import Answer
 from hp_rag.groq_provider import GroqModel
-from hp_rag.optimized import Bundle, Support
+from hp_rag.optimized import Bundle, Support, Verdicts
+from hp_rag.performance import stage_name, stats
 from hp_rag.providers import Providers
 from hp_rag.query import Query, Scope
 from hp_rag.retrieval import lexical_ids
+from hp_rag.tracing import Trace
 
 
 def test_local_choice_never_falls_back_to_cloud(tmp_path):
@@ -229,3 +231,58 @@ def test_failed_turn_does_not_reuse_the_previous_turn(tmp_path):
     state = app.run("Who and where?", "a")
     assert state["failure"] == "ValueError" and not state["verified"]
     assert "Could not complete" in state["answer"]["answer"]
+
+
+@pytest.mark.parametrize("bad_replies,verified", [(1, True), (99, False)])
+def test_wrong_verdict_count_retries_then_rejects(tmp_path, bad_replies, verified):
+    class Miscounts(Planner):
+        asked = []
+
+        def ask(self, instruction, data, schema, **kwargs):
+            value = super().ask(instruction, data, schema, **kwargs)
+            if schema is Verdicts:
+                self.asked.append(instruction)
+                if len(self.asked) <= bad_replies:
+                    return Verdicts(supported=[True], reasons=["ok"], quotes=value.quotes[:1])
+            return value
+
+    llm = Miscounts(multipart=True)
+    llm.asked = []
+    state = create(tmp_path, llm=llm).run("Who and where?", "a")
+    assert not state["failure"] and state["verified"] is verified
+    assert "exactly 2" in llm.asked[1] and llm.asked[0] != llm.asked[1]
+
+
+def test_multi_statement_reply_shows_a_live_draft():
+    events = []
+    trace = Trace("r", "c", events.append, "qwen", "m")
+    trace.start("generate")
+    trace.token('{"statements":[{"part":1,"text":"Mira carried it.","citations":["E1"]},')
+    trace.token('{"part":2,"text":"It was at the')
+    assert events[-1]["metadata"]["draft"] == "Mira carried it. It was at the"
+
+
+def test_answering_provider_is_recorded(tmp_path, monkeypatch):
+    cfg = Settings(_env_file=None, root=tmp_path, llm_provider="groq", llm_fallbacks=["nvidia"])
+    llm = Providers(cfg)
+
+    class Model:
+        def __init__(self, fails):
+            self.fails = fails
+
+        def ask(self, *args, **kwargs):
+            if self.fails:
+                raise ConnectionError
+            return 1
+
+    models = dict(groq=Model(True), nvidia=Model(False))
+    monkeypatch.setattr(llm, "for_provider", lambda name: models[name])
+    data = {}
+    token = stats.set(data)
+    stage = stage_name.set("generate")
+    try:
+        assert llm.primary_ask("x", {}, None) == 1
+    finally:
+        stage_name.reset(stage)
+        stats.reset(token)
+    assert data["answered_by"] == "nvidia"

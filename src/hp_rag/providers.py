@@ -15,7 +15,7 @@ from .gemini import Gemini, prompt
 from .groq_provider import GroqModel
 from .nvidia_provider import NvidiaModel
 from .openai_provider import OpenAIModel, strict_schema
-from .performance import add, lease, llm_request, record
+from .performance import add, lease, llm_request, record, stage_name
 
 log = logging.getLogger(__name__)
 
@@ -195,8 +195,16 @@ class Ollama:
     def generate(self, text, **kwargs):
         return self.chat([dict(role="user", content=text)], **kwargs)
 
+    def reset_draft(self, drafted):
+        if drafted and self.stream_callback:
+            from .tracing import current
+
+            if trace := current.get():
+                trace.reset_draft()
+
     def ask(self, instruction, data, schema, flash=False, limit=None):
         final = schema.__name__ == "Answer"
+        drafted = schema.__name__ in ("Answer", "Bundle")
         adaptive_limit = self.cfg.adaptive and limit is None
         if self.cfg.adaptive and limit is None:
             cap = {
@@ -218,7 +226,7 @@ class Ollama:
                     think=final and self.cfg.local_think,
                 ):
                     parts.append(piece)
-                    if final and self.stream_callback:
+                    if drafted and self.stream_callback:
                         self.stream_callback(piece)
             except ValueError as exc:
                 if (
@@ -227,6 +235,7 @@ class Ollama:
                     and "output budget" in str(exc)
                 ):
                     add("budget_retries")
+                    self.reset_draft(drafted)
                     return self.ask(instruction, data, schema, flash, limit=self.cfg.output_tokens)
                 raise
             try:
@@ -237,11 +246,7 @@ class Ollama:
                 self.invalid += 1
                 if attempt == self.cfg.local_retries:
                     raise ValueError(f"Invalid local {schema.__name__} output") from None
-                if final and self.stream_callback:
-                    from .tracing import current
-
-                    if trace := current.get():
-                        trace.reset_draft()
+                self.reset_draft(drafted)
                 instruction += " Return only valid JSON matching the required field types."
 
 
@@ -318,6 +323,8 @@ class Providers:
                     if hasattr(model, "fail_fast"):
                         model.fail_fast = False
                 self.last_provider = provider
+                if stage_name.get() == "generate":
+                    record(answered_by=provider)
                 return value
             except (
                 ConnectionError,

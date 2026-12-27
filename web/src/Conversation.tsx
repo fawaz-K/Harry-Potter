@@ -396,7 +396,14 @@ function Reply({
                     ['LLM loading', seconds(summary.performance?.llm_load_s ?? null)],
                     ['Prompt processing', seconds(summary.performance?.llm_prompt_s ?? null)],
                     ['Decoding', seconds(summary.performance?.llm_decode_s ?? null)],
-                    ['Model', turn.model],
+                    ['Selected model', turn.model],
+                    ['Answered by', summary.performance?.answered_by || '—'],
+                    [
+                      'Requests sent to',
+                      [...new Set(summary.performance?.llm_requests?.map((r) => r.provider))].join(
+                        ', ',
+                      ) || '—',
+                    ],
                   ].map(([k, v]) => (
                     <div key={k}>
                       <dt>{k}</dt>
