@@ -44,7 +44,7 @@ def check(cfg):
     for kind,key in KEYS.items():
         s=aux.indexes[kind]
         assert len(s['leaves'])==7530 and s['meta']['kind']==kind
-        assert indexes.publication_key(NAME,s['meta'],0)==key
+        assert key in [indexes.publication_key(NAME,s['meta'],0,x) for x in indexes.LAYOUTS[kind]]
         assert s['meta']['settings']['embed_revision']==cfg.embed_revision
     print(f'Checked 7 books, {len(chapters)} chapters, 7530 points, dense/sparse/ColBERT, lexical, parents, RAPTOR and GraphRAG.',flush=True)
 

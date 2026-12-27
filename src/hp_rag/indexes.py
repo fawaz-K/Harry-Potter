@@ -402,9 +402,13 @@ def publish(cfg, llm, model, kind, name, rows):
         )
 
 
-def publication_key(name, meta, sample):
+# Newest first. Older graph topologies stay readable until a rebuild replaces them.
+LAYOUTS = dict(raptor=("tree-1",), graph=("resolution-3", "resolution-2"))
+
+
+def publication_key(name, meta, sample, layout=None):
     # Resolution changes rebuild topology without discarding validated LLM results.
-    return digest([name, meta, sample, "resolution-2" if meta["kind"] == "graph" else "tree-1"])
+    return digest([name, meta, sample, layout or LAYOUTS[meta["kind"]][0]])
 
 
 def reading_signature(cfg, llm, kind):
@@ -427,8 +431,9 @@ def read_keys(cfg, llm, kind, name):
     meta = reading_signature(cfg, llm, kind)
     # Graph snapshots from 0.40.22 predate community reports on the current runtime.
     older = [m for v, m in earlier_runtimes(meta) if (kind, v) != ("graph", "0.40.22")]
-    for candidate in [meta, *older]:
-        yield publication_key(name, candidate, cfg.index_sample)
+    for layout in LAYOUTS[kind]:
+        for candidate in [meta, *older]:
+            yield publication_key(name, candidate, cfg.index_sample, layout)
 
 
 def active_id(cfg, llm, kind, name):
