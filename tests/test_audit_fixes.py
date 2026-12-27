@@ -211,3 +211,21 @@ def test_colab_search_reranks_with_the_current_signature(tmp_path, monkeypatch):
     monkeypatch.setattr(colab, "CrossEncoder", Encoder)
     query = Query(query_id="0", query="Where?", route="global")
     assert [r["text"] for r in colab._search(cfg, "name", [query], "Where?")] == ["key"]
+
+
+def test_failed_turn_does_not_reuse_the_previous_turn(tmp_path):
+    class Breaks(Planner):
+        broken = False
+
+        def ask(self, instruction, data, schema, **kwargs):
+            if self.broken:
+                raise ValueError("boom")
+            return super().ask(instruction, data, schema, **kwargs)
+
+    llm = Breaks(multipart=True)
+    app = create(tmp_path, llm=llm)
+    assert app.run("Who and where?", "a")["verified"]
+    llm.broken = True
+    state = app.run("Who and where?", "a")
+    assert state["failure"] == "ValueError" and not state["verified"]
+    assert "Could not complete" in state["answer"]["answer"]
