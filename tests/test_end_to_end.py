@@ -32,7 +32,7 @@ def test_live_local_path(tmp_path, monkeypatch):
     assert state["verified"] and state["references"]
     assert len(state["selected"]) == 5
     assert (
-        max(state["selected"].values(), key=lambda x: x["matches"]["one"]["score"])["child"][
+        max(state["selected"].values(), key=lambda x: x["matches"]["1"]["score"])["child"][
             "book_id"
         ]
         == 3
