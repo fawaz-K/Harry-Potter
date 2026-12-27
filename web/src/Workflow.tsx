@@ -43,6 +43,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { providers, seconds, type Status, type Turn, type TraceEvent } from './chat'
+import { Archivist, poseFor, poseOf } from './Archivist'
 
 const stages: Record<string, [string, LucideIcon, string]> = {
   question: [
@@ -110,11 +111,11 @@ const stages: Record<string, [string, LucideIcon, string]> = {
   ],
 }
 const colors = {
-  pending: '#929bae',
-  running: '#2563eb',
-  completed: '#19965a',
-  skipped: '#a7aebe',
-  failed: '#dc3848',
+  pending: '#8b8799',
+  running: '#4f74e0',
+  completed: '#2f9a62',
+  skipped: '#a9a5b5',
+  failed: '#cf3d52',
 }
 const statusNames = {
   completed: 'Completed',
@@ -124,7 +125,13 @@ const statusNames = {
   failed: 'Failed',
 }
 type Block = Node<
-  { status: Status; model: string; searches: number; pool: number; open: (id: string) => void },
+  {
+    status: Status
+    model: string
+    searches: number
+    pool: number
+    open: (id: string) => void
+  },
   'block'
 >
 function BlockNode({ id, data }: { id: string; data: Block['data'] }) {
@@ -132,6 +139,7 @@ function BlockNode({ id, data }: { id: string; data: Block['data'] }) {
   const sub = id === 'raptor' ? 'Summary tree' : id === 'graph' ? 'Entities & links' : ''
   return (
     <div className={'block ' + data.status + ' ' + id}>
+      {data.status === 'running' && <Archivist pose={poseFor(id)} className="perch" />}
       <Handle position={Position.Top} type="target" />
       <Handle position={Position.Left} id="l" type="target" />
       <Handle position={Position.Right} id="r" type="target" />
@@ -188,7 +196,9 @@ function BlockNode({ id, data }: { id: string; data: Block['data'] }) {
     </div>
   )
 }
-const nodeTypes = { block: (props: NodeProps<Block>) => <BlockNode {...props} /> }
+const nodeTypes = {
+  block: (props: NodeProps<Block>) => <BlockNode {...props} />,
+}
 const shape: [string, number, number, number, number][] = [
   ['question', 0, 0, 236, 42],
   ['analyze', 0, 61, 244, 42],
@@ -281,7 +291,13 @@ function diagram(events: TraceEvent[], model: string, open: (id: string) => void
       position: { x: x - width / 2, y },
       width,
       height,
-      data: { status: states[id] || 'pending', model, searches: activeSearches.size, pool, open },
+      data: {
+        status: states[id] || 'pending',
+        model,
+        searches: activeSearches.size,
+        pool,
+        open,
+      },
     })
   }
   shape.forEach((n) => add(...n))
@@ -303,7 +319,10 @@ function diagram(events: TraceEvent[], model: string, open: (id: string) => void
     const color = colors[status]
     const path = sourceHandle
       ? { type: 'feedback' as const }
-      : { type: 'smoothstep' as const, pathOptions: { borderRadius: 11, offset: 5 } }
+      : {
+          type: 'smoothstep' as const,
+          pathOptions: { borderRadius: 11, offset: 5 },
+        }
     edges.push({
       id,
       source,
@@ -450,7 +469,7 @@ function Canvas({ turn, profile, full }: { turn?: Turn; profile: string; full: b
         fitViewOptions={{ padding: 0.045, maxZoom: 1.35 }}
         proOptions={{ hideAttribution: true }}
       >
-        <Background variant={BackgroundVariant.Lines} gap={20} size={1} color="var(--grid)" />
+        <Background variant={BackgroundVariant.Dots} gap={22} size={1.6} color="var(--grid)" />
         <MiniMap
           pannable
           zoomable
@@ -506,9 +525,11 @@ export function Workflow({
   )
   const round = Number(previous?.metadata.round || 1)
   return (
-    <section className={'panel workflow' + (full ? ' full' : '')}>
+    <section
+      className={'panel workflow' + (full ? ' full' : '') + (status === 'failed' ? ' stopped' : '')}
+    >
       <div className="bar panelHead">
-        <GitFork className="accent" />
+        <Archivist pose={poseOf(turn)} className="companion" />
         <h2>Live RAG workflow</h2>
         <span className={'badge ' + status}>
           {status === 'pending'
