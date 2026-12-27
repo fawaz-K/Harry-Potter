@@ -151,7 +151,7 @@ function App() {
       <Grounds className="backdrop" />
       <header className="bar">
         <div className="brand">
-          <img src="/book.svg" alt="" />
+          <img src="/book.svg?v=2" alt="" />
           Harry Potter RAG
         </div>
         <label className="profile push" title={profile}>
