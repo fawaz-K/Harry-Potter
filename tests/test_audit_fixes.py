@@ -1,13 +1,14 @@
 """Regressions for the repository audit."""
 
 from types import SimpleNamespace
+from uuid import uuid4
 
 import httpx
 import pytest
 from test_optimized import Planner
 from test_workflow import create
 
-from hp_rag import gemini, optimized
+from hp_rag import gemini, optimized, web
 from hp_rag.config import Settings
 from hp_rag.generation import Answer
 from hp_rag.groq_provider import GroqModel
@@ -137,3 +138,33 @@ def test_retry_trim_keeps_the_new_passage(tmp_path, monkeypatch):
         )
     )
     assert [r["id"] for r in out["context"]] == ["new"]
+
+
+def test_cloud_prompt_puts_best_passage_first(tmp_path, monkeypatch):
+    def record(cid, rank):
+        anchor = {cid: dict(matches={"1": dict(rerank=rank)})}
+        return dict(id=cid, text=cid, anchors=anchor, matches={"1": True})
+
+    monkeypatch.setattr(
+        optimized, "optimize", lambda *a: [record("early", 2), record("best", 1)]
+    )
+    cfg = Settings(_env_file=None, root=tmp_path, llm_provider="groq", llm_fallbacks=["ollama"])
+    llm = SimpleNamespace(last_provider="groq", count=lambda text: 0)
+    owner = SimpleNamespace(vector_name="", session=None)
+    nodes, _, _ = optimized.build_nodes(cfg, [], "", None, None, None, llm, None, None, owner)
+    query = Query(query_id="1", query="Where?", route="global").model_dump()
+    state = dict(active=[query], selected={}, part_context={}, complex_path=False, retry_count=0)
+    assert [r["id"] for r in nodes["optimize"](state)["context"]] == ["best", "early"]
+
+
+def test_web_choice_is_honored_despite_answer_task_override(tmp_path, monkeypatch):
+    class Isolated(Settings):
+        model_config = {**Settings.model_config, "env_file": None}
+
+        def __init__(self, **kwargs):
+            base = dict(root=tmp_path, llm_provider="groq", task_providers={"answer": "qwen"})
+            super().__init__(**(base | kwargs))
+
+    monkeypatch.setattr(web, "Settings", Isolated)
+    turn = web.Turn(conversation_id=uuid4(), question="Who?", provider="qwen")
+    assert web.settings(turn).llm_provider == "qwen"
