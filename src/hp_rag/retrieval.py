@@ -49,7 +49,7 @@ def lexical_ids(db, q):
     if re.search(r"\b(?:die|died|death|killed)\b", q.query, re.I):
         names = [
             w for w in re.findall(r"\b[A-Z][a-z]{2,}\b", q.query)
-            if w not in {"How", "Who", "What", "When", "Why", "Where"}
+            if w.lower() not in stop
         ]
         if names:
             expr = (

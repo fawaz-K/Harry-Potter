@@ -300,8 +300,20 @@ class Providers:
                 model = self.for_provider(provider)
                 if hasattr(model, "fail_fast"):
                     model.fail_fast = True
+                sent = data
+                if provider in LOCAL and isinstance(data, dict) and data.get("evidence"):
+                    # Cloud-sized prompts must be cut to fit a local fallback.
+                    rows = list(data["evidence"])
+                    limit = kwargs.get("limit") or self.cfg.output_tokens
+                    while (
+                        len(rows) > 1
+                        and model.count(prompt(instruction, dict(data, evidence=rows))) + limit + 64
+                        > self.cfg.context_window
+                    ):
+                        rows.pop()
+                    sent = dict(data, evidence=rows)
                 try:
-                    value = model.ask(instruction, data, schema, **kwargs)
+                    value = model.ask(instruction, sent, schema, **kwargs)
                 finally:
                     if hasattr(model, "fail_fast"):
                         model.fail_fast = False

@@ -2,6 +2,7 @@
 
 import copy
 import re
+from itertools import zip_longest
 from typing import Literal
 
 from pydantic import Field
@@ -301,18 +302,43 @@ def build_nodes(cfg, chapters, name, client, store, model, llm, ranker, auxiliar
         return dict(selected=selected)
 
     def context(s):
+        budget = cfg
+        if cfg.local and not cfg.offline:
+            if getattr(llm, "last_provider", cfg.llm_provider) not in LOCAL:
+                budget = cfg.model_copy(
+                    update=dict(
+                        context_window=max(cfg.context_window, cfg.cloud_context),
+                        series_output_tokens=cfg.output_tokens,
+                    )
+                )
+
+        def interleave(groups):
+            # Best passage of every part first, so trimming the tail stays fair.
+            tiers = zip_longest(*groups.values())
+            return list({r["id"]: r for tier in tiers for r in tier if r}.values())
+
         groups = dict(s["part_context"])
         for raw in s["active"]:
             q = Query.model_validate(raw)
             rows = {cid: row for cid, row in s["selected"].items() if q.query_id in row["matches"]}
-            records = optimize(store, rows, q.query, [], llm, cfg)
+            records = optimize(store, rows, q.query, [], llm, budget)
+            records.sort(
+                key=lambda r: min(
+                    (
+                        a["matches"][q.query_id]["rerank"]
+                        for a in r["anchors"].values()
+                        if q.query_id in a["matches"]
+                    ),
+                    default=99,
+                )
+            )
             key = q.query_id.removeprefix("retry-")
-            if q.query_id.startswith("retry-"):
-                key = q.query_id.split("-", 1)[1]
             existing = groups.get(key, [])
-            groups[key] = list({r["id"]: r for r in [*existing, *records]}.values())
-        all_rows = list({r["id"]: r for rows in groups.values() for r in rows}.values())
-        if s["complex_path"]:
+            # New retry passages go first: trimming removes from the end.
+            merged = [*records, *existing] if key != q.query_id else [*existing, *records]
+            groups[key] = list({r["id"]: r for r in merged}.values())
+        all_rows = interleave(groups)
+        if s["complex_path"] or s["retry_count"]:
             # Bound the combined prompt while retaining the best passage for each part first.
             def fits(rows):
                 data = dict(questions=s["analysis"]["retrieval_queries"], evidence=public(rows))
@@ -321,7 +347,7 @@ def build_nodes(cfg, chapters, name, client, store, model, llm, ranker, auxiliar
                         prompt("Answer and verify the parts from these passages. " * 12, data)
                     )
                     + cfg.output_tokens
-                    <= cfg.context_window
+                    <= budget.context_window
                 )
 
             protected = {cid for claim in s["accepted"] for cid in claim["citations"]}
@@ -336,7 +362,7 @@ def build_nodes(cfg, chapters, name, client, store, model, llm, ranker, auxiliar
                 largest = max(choices, key=lambda key: len(removable[key]))
                 index = removable[largest][-1]
                 groups[largest] = groups[largest][:index] + groups[largest][index + 1 :]
-                all_rows = list({r["id"]: r for rows in groups.values() for r in rows}.values())
+                all_rows = interleave(groups)
         return dict(part_context=groups, context=all_rows)
 
     def assess(s):
@@ -541,7 +567,9 @@ citations and claims of repeated events without evidence of repetition. Use only
         return dict(active=new, retry_count=1, next="retrieve" if new else "finish")
 
     def finalize(s):
-        if s.get("failure") or not s.get("complex_path") or not s.get("active"):
+        failed = bool(s.get("failure"))
+        # A late failure must not discard statements that already passed verification.
+        if not s.get("complex_path") or not s.get("active") or (failed and not s.get("accepted")):
             return
         # Complex answers are rendered only from independently verified statements.
         rows = s["accepted"]
@@ -570,6 +598,8 @@ citations and claims of repeated events without evidence of repetition. Use only
             references=citations(a, s["context"]),
             verified=True,
             partial=bool(missing),
+            failure="",
+            failure_stage="",
         )
 
     nodes = dict(
