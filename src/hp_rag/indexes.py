@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from .config import digest
 from .maintenance import pack, unpack
 from .models import release
-from .providers import Ollama, task
+from .providers import LocalError, Ollama, task
 from .storage import _check_record
 
 log = logging.getLogger(__name__)
@@ -69,7 +69,7 @@ class Abstract(BaseModel):
     summary: str = Field(min_length=1, max_length=1400)
 
 
-def signature(cfg, llm, kind):
+def signature(cfg, llm, kind, known=None):
     if kind == "raptor":
         from .raptor import PROMPT
 
@@ -96,8 +96,12 @@ def signature(cfg, llm, kind):
     models = {}
     for t in tasks:
         m = task(llm, t)
+        if isinstance(m, Ollama) and known is not None:
+            saved = known.get(t)
+            if not saved or saved[0] not in (m.model, m.model + ":latest"):
+                raise LocalError("Ollama unreachable and no saved identity for this model")
         models[t] = (
-            m.identity
+            (tuple(known[t]) if known is not None else m.identity)
             if isinstance(m, Ollama)
             else ("groq", cfg.groq_model)
             if cfg.provider_for(t) == "groq"
@@ -174,41 +178,51 @@ def leaves(client, name, chapters, version, sample):
     return chosen
 
 
-def previous_runtime(meta, current="0.40.25", previous="0.40.22"):
-    """Compatibility across an Ollama patch upgrade for the same Qwen model digest."""
+# Newest first. The same Qwen model digest reads what earlier patch releases produced.
+# shortcut: each new Ollama patch release needs checking and adding here.
+RUNTIMES = ("0.40.26", "0.40.25", "0.40.22")
+
+
+def earlier_runtimes(meta):
+    """Yield (version, meta) as each earlier compatible Ollama release would have signed it."""
     models = meta.get("models", {})
     if not models or not all(
-        len(identity) == 3
-        and identity[0] == "qwen3.5:4b-q4_K_M"
-        and identity[2] == current
-        for identity in models.values()
+        len(identity) == 3 and identity[0] == "qwen3.5:4b-q4_K_M" for identity in models.values()
     ):
-        return None
-    return dict(meta, models={k: (v[0], v[1], previous) for k, v in models.items()})
+        return
+    current = {identity[2] for identity in models.values()}
+    if len(current) != 1 or not current <= set(RUNTIMES):
+        return
+    for version in RUNTIMES[RUNTIMES.index(current.pop()) + 1 :]:
+        yield version, dict(meta, models={k: (v[0], v[1], version) for k, v in models.items()})
 
 
 class Build:
     def __init__(self, db, cfg, llm, model, signature):
         self.db, self.cfg, self.llm, self.model = db, cfg, llm, model
         self.namespace = digest(signature)
-        previous = previous_runtime(signature) if signature.get("kind") == "graph" else None
-        self.previous_namespace = digest(previous) if previous else None
-        self.previous_hits = 0
+        self.earlier = [(version, digest(meta)) for version, meta in earlier_runtimes(signature)]
+        self.previous_hits = {}
         self.reused = self.created = 0
 
-    def cached(self, inputs, compute):
-        key = digest([self.namespace, inputs])
-        saved = self.lookup(key)
-        if saved is None and self.previous_namespace and inputs[0] == "graph":
-            saved = self.lookup(digest([self.previous_namespace, inputs]))
+    def find(self, inputs):
+        """Saved result for these inputs and the earlier release it came from, if any."""
+        for version, namespace in [(None, self.namespace), *self.earlier]:
+            saved = self.lookup(digest([namespace, inputs]))
             if saved is not None:
-                self.previous_hits += 1
-                if self.previous_hits == 1:
-                    log.info("Reusing verified extraction checkpoints from Ollama 0.40.22")
+                return saved, version
+        return None, None
+
+    def cached(self, inputs, compute):
+        saved, version = self.find(inputs)
         if saved is not None:
+            if version:
+                if version not in self.previous_hits:
+                    log.info("Reusing verified checkpoints from Ollama %s", version)
+                self.previous_hits[version] = self.previous_hits.get(version, 0) + 1
             return saved
         result = compute()
-        self.save(key, result)
+        self.save(digest([self.namespace, inputs]), result)
         return result
 
     def lookup(self, key):
@@ -274,8 +288,9 @@ class Build:
         try:
             missing = {}
             for node in records:
-                key = digest([self.namespace, ["dense", node["summary"]]])
-                node["vector"] = self.lookup(key)
+                inputs = ["dense", node["summary"]]
+                key = digest([self.namespace, inputs])
+                node["vector"] = self.find(inputs)[0]
                 if node["vector"] is None:
                     missing.setdefault(key, []).append(node)
             items = list(missing.items())
@@ -365,9 +380,7 @@ def publish(cfg, llm, model, kind, name, rows):
             from .graph import build
         result = build(job, rows)
         if job.previous_hits:
-            result["previous_extractions"] = dict(
-                namespace=job.previous_namespace, runtime="0.40.22", count=job.previous_hits
-            )
+            result["previous_checkpoints"] = job.previous_hits
         result.update(leaves={k: v[0] for k, v in rows.items()}, meta=meta, build=name)
         validate(result)
         body = json.dumps(result, ensure_ascii=False)
@@ -394,17 +407,28 @@ def publication_key(name, meta, sample):
     return digest([name, meta, sample, "resolution-2" if meta["kind"] == "graph" else "tree-1"])
 
 
+def reading_signature(cfg, llm, kind):
+    """Signature for reading. A stopped Ollama must not hide a published index."""
+    path = cfg.root / f"identity-{kind}.json"
+    try:
+        meta = signature(cfg, llm, kind)
+    except LocalError:
+        if not path.is_file():
+            raise
+        return signature(cfg, llm, kind, json.loads(path.read_text(encoding="utf-8")))
+    local = {t: v for t, v in meta["models"].items() if len(v) == 3}
+    body = json.dumps(local)
+    if local and (not path.is_file() or path.read_text(encoding="utf-8") != body):
+        path.write_text(body, encoding="utf-8")
+    return meta
+
+
 def read_keys(cfg, llm, kind, name):
-    meta = signature(cfg, llm, kind)
-    yield publication_key(name, meta, cfg.index_sample)
-    # Published snapshots stay readable after Ollama updates itself.
-    # shortcut: each new patch release needs checking and adding here.
-    if older := previous_runtime(meta, "0.40.26", "0.40.25"):
-        meta = older
-        yield publication_key(name, meta, cfg.index_sample)
-    previous = previous_runtime(meta) if kind == "raptor" else None
-    if previous:
-        yield publication_key(name, previous, cfg.index_sample)
+    meta = reading_signature(cfg, llm, kind)
+    # Graph snapshots from 0.40.22 predate community reports on the current runtime.
+    older = [m for v, m in earlier_runtimes(meta) if (kind, v) != ("graph", "0.40.22")]
+    for candidate in [meta, *older]:
+        yield publication_key(name, candidate, cfg.index_sample)
 
 
 def active_id(cfg, llm, kind, name):

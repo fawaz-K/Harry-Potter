@@ -116,7 +116,7 @@ def test_patch_upgrade_reuses_only_matching_extractions(tmp_path, monkeypatch):
     assert indexes.active_id(cfg, model, "graph", "build") is None
     publish(cfg, model, Encoder(), "graph", "build", rows)
     graph = read(cfg, model, "graph", "build")
-    assert graph["previous_extractions"]["count"] == len(rows)
+    assert sum(graph["previous_checkpoints"].values()) >= len(rows)
     assert graph["meta"]["models"]["extraction"][2] == version
     weights = "different"
     assert indexes.active_id(cfg, model, "raptor", "build") is None
