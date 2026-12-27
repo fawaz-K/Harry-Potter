@@ -359,6 +359,10 @@ textarea::placeholder {
 .mode svg:first-child {
   color: var(--accent);
 }
+.composer .recording {
+  color: var(--accent);
+  background: var(--tint);
+}
 .composer .primary {
   padding: 10px 13px;
   border-radius: 10px;

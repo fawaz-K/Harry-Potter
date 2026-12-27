@@ -262,3 +262,35 @@ def test_speech(local, monkeypatch):
     status = 401
     res = speak()
     assert res.status_code == 502 and "test-only-voice-key" not in res.text
+
+
+def test_transcribe(local, monkeypatch):
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "test-only-voice-key")
+    monkeypatch.setattr(web, "MAX_AUDIO", 8)
+    calls = []
+
+    def post(url, **kwargs):
+        calls.append(kwargs["files"]["file"][1])
+        return httpx.Response(200, json={"text": " Who? "}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(web.httpx, "post", post)
+
+    def send(body=b"sound", kind="audio/webm", **headers):
+        async def run():
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=web.app), base_url="http://localhost"
+            ) as client:
+                return await client.post(
+                    "/api/transcribe", content=body, headers={"content-type": kind, **headers}
+                )
+
+        return asyncio.run(run())
+
+    assert send().status_code == 400  # OFFLINE=true
+    monkeypatch.setenv("OFFLINE", "false")
+    assert send(**{"sec-fetch-site": "cross-site"}).status_code == 403
+    assert send(kind="text/plain").status_code == 415
+    assert send(body=b"").status_code == 400
+    assert send(body=b"x" * 9).status_code == 413
+    assert not calls
+    assert send().json() == {"text": "Who?"} and calls == [b"sound"]

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
@@ -20,6 +20,8 @@ import {
   UserRound,
   Workflow,
   Volume2,
+  Mic as Mic2,
+  Square,
 } from 'lucide-react'
 import {
   colabBatch,
@@ -66,7 +68,91 @@ export function ModeSelector({
   )
 }
 
+function Mic({ add }: { add: (text: string) => void }) {
+  const [state, setState] = useState<'idle' | 'starting' | 'recording' | 'transcribing'>('idle')
+  const [failed, setFailed] = useState('')
+  const recorder = useRef<MediaRecorder>(null)
+  const alive = useRef(true)
+  function release() {
+    recorder.current?.stream.getTracks().forEach((t) => t.stop())
+  }
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+      release()
+    }
+  }, [])
+  async function transcribe(audio: Blob) {
+    setState('transcribing')
+    try {
+      const response = await fetch('/api/transcribe', {
+        method: 'POST',
+        headers: { 'Content-Type': audio.type },
+        body: audio,
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.detail)
+      if (!data.text) throw new Error('No speech heard.')
+      add(data.text)
+    } catch (err) {
+      setFailed((err as Error).message || 'Could not transcribe.')
+    } finally {
+      setState('idle')
+    }
+  }
+  async function start() {
+    setFailed('')
+    // Disables the button while the permission prompt is open: one recorder at a time.
+    setState('starting')
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      if (!alive.current) return stream.getTracks().forEach((t) => t.stop())
+      const media = new MediaRecorder(stream)
+      const chunks: Blob[] = []
+      // A forgotten microphone must not record, or bill, forever.
+      const limit = setTimeout(() => media.stop(), 60_000)
+      media.ondataavailable = (e) => chunks.push(e.data)
+      media.onstop = () => {
+        clearTimeout(limit)
+        release()
+        // Leaving the chat discards the recording instead of uploading it.
+        if (alive.current) transcribe(new Blob(chunks, { type: media.mimeType }))
+      }
+      recorder.current = media
+      media.start()
+      setState('recording')
+    } catch {
+      setState('idle')
+      setFailed('Microphone unavailable. Allow access and retry.')
+    }
+  }
+  const recording = state === 'recording'
+  return (
+    <>
+      {failed && <span role="status">{failed}</span>}
+      <button
+        type="button"
+        className={'push' + (recording ? ' recording' : '')}
+        aria-pressed={recording}
+        disabled={state === 'starting' || state === 'transcribing'}
+        onClick={recording ? () => recorder.current?.stop() : start}
+        title={recording ? 'Stop recording' : 'Speak a question (sends audio to ElevenLabs)'}
+      >
+        {state === 'transcribing' ? (
+          <LoaderCircle className="spin" />
+        ) : recording ? (
+          <Square />
+        ) : (
+          <Mic2 />
+        )}
+      </button>
+    </>
+  )
+}
+
 export function Composer({
+  speech,
   send,
   busy,
   mode,
@@ -74,12 +160,13 @@ export function Composer({
   value,
   setValue,
 }: {
+  speech?: boolean
   send: (text: string) => void
   busy: boolean
   mode: Mode
   change: (m: Mode) => void
   value: string
-  setValue: (s: string) => void
+  setValue: Dispatch<SetStateAction<string>>
 }) {
   const ref = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
@@ -119,9 +206,12 @@ export function Composer({
       />
       <div className="bar">
         <ModeSelector mode={mode} change={change} disabled={busy} />
+        {speech && (
+          <Mic add={(text) => setValue((v) => (v ? v + ' ' + text : text).slice(0, 4000))} />
+        )}
         <button
           type="submit"
-          className="primary push"
+          className={speech ? 'primary' : 'primary push'}
           disabled={busy || !value.trim()}
           title="Send question"
         >
@@ -630,6 +720,7 @@ export function Conversation({
       {notice && <div className="notice">{notice}</div>}
       <Companion turn={turns.at(-1)} typed={value} busy={busy} />
       <Composer
+        speech={speech}
         busy={busy}
         mode={mode}
         change={change}
