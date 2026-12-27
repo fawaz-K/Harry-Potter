@@ -195,11 +195,9 @@ header {
   font-size: clamp(19px, 1.6vw, 26px);
   gap: 13px;
 }
-.brand svg {
-  width: 35px;
-  height: 35px;
-  color: var(--accent);
-  stroke-width: 2.2;
+.brand img {
+  width: 38px;
+  height: 38px;
 }
 .profile,
 .mode {
@@ -933,8 +931,9 @@ dialog::backdrop {
     gap: 6px;
     font-size: 18px;
   }
-  .brand svg {
-    width: 26px;
+  .brand img {
+    width: 28px;
+    height: 28px;
   }
   main {
     margin: 0 9px 9px;

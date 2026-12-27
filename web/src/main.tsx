@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { get, set, values } from 'idb-keyval'
-import { BookOpen, ChevronDown, Moon, Plus, Settings, Sun, X } from 'lucide-react'
+import { ChevronDown, Moon, Plus, Settings, Sun, X } from 'lucide-react'
 import {
   ask,
   copyForColab,
@@ -151,7 +151,7 @@ function App() {
       <Grounds className="backdrop" />
       <header className="bar">
         <div className="brand">
-          <BookOpen />
+          <img src="/book.svg" alt="" />
           Harry Potter RAG
         </div>
         <label className="profile push" title={profile}>
