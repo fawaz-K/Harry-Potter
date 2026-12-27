@@ -210,6 +210,7 @@ function App() {
           copied={copied}
           onCopy={setCopied}
           turns={thread.turns}
+          speech={cfg?.speech}
           key={thread.id}
           busy={busy || !cfg}
           mode={mode}

@@ -19,6 +19,7 @@ import {
   SendHorizontal,
   UserRound,
   Workflow,
+  Volume2,
 } from 'lucide-react'
 import {
   colabBatch,
@@ -296,7 +297,48 @@ function EvidenceReview({ turn }: { turn: Turn }) {
   )
 }
 
+// Bracketed passage IDs and Markdown symbols must not be read aloud.
+const spoken = (text: string) =>
+  text
+    .replace(/\s*\[[^\]]*\d[^\]]*\]|[*_`#>|]/g, '')
+    .slice(0, 5000)
+
+function Speak({ text }: { text: string }) {
+  const [url, setUrl] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [failed, setFailed] = useState('')
+  useEffect(() => () => URL.revokeObjectURL(url), [url])
+  async function load() {
+    setLoading(true)
+    setFailed('')
+    try {
+      const response = await fetch('/api/speech', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: spoken(text) }),
+      })
+      if (!response.ok) throw new Error((await response.json()).detail)
+      setUrl(URL.createObjectURL(await response.blob()))
+    } catch (err) {
+      setFailed((err as Error).message || 'Could not play this answer.')
+    } finally {
+      setLoading(false)
+    }
+  }
+  // The fetched audio is kept, so replaying costs no credits.
+  if (url) return <audio controls autoPlay src={url} aria-label="Spoken answer" />
+  return (
+    <>
+      <button onClick={load} disabled={loading} title="Sends this answer to ElevenLabs">
+        {loading ? <LoaderCircle className="spin" /> : <Volume2 />} Listen
+      </button>
+      {failed && <span role="status">{failed}</span>}
+    </>
+  )
+}
+
 function Reply({
+  speech,
   turn,
   copied,
   onCopy,
@@ -304,6 +346,7 @@ function Reply({
   selected,
   retry,
 }: {
+  speech?: boolean
   turn: Turn
   copied: boolean
   onCopy: (id: string) => void
@@ -460,6 +503,7 @@ function Reply({
                 </dl>
               </details>
             )}
+            {speech && result?.verified && <Speak text={result.answer} />}
             {batch && (
               <button
                 onClick={async () => {
@@ -510,6 +554,7 @@ type Props = {
   copied: string
   onCopy: (id: string) => void
   turns: Turn[]
+  speech?: boolean
   busy: boolean
   inspect: (t: Turn) => void
   selected?: string
@@ -524,6 +569,7 @@ export function Conversation({
   copied,
   onCopy,
   turns,
+  speech,
   busy,
   inspect,
   selected,
@@ -569,6 +615,7 @@ export function Conversation({
         ) : (
           turns.map((t) => (
             <Reply
+              speech={speech}
               copied={copied === t.id}
               onCopy={onCopy}
               key={t.id}

@@ -231,3 +231,34 @@ def test_concurrent_native_queries(local):
         "stage_completed",
     ]
     assert {e["metadata"]["query"] for e in operations[1:3]} == {"one", "two"}
+
+
+def test_speech(local, monkeypatch):
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "test-only-voice-key")
+    calls = []
+    status = 200
+
+    def post(url, **kwargs):
+        calls.append(kwargs["json"]["text"])
+        return httpx.Response(status, content=b"mp3", request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(web.httpx, "post", post)
+
+    def speak(**headers):
+        async def send():
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=web.app), base_url="http://localhost"
+            ) as client:
+                return await client.post("/api/speech", json={"text": "Hello"}, headers=headers)
+
+        return asyncio.run(send())
+
+    assert speak().status_code == 400 and not calls  # OFFLINE=true makes no upstream call
+    monkeypatch.setenv("OFFLINE", "false")
+    assert request().json()["speech"] and "test-only-voice-key" not in request().text
+    assert speak(**{"sec-fetch-site": "cross-site"}).status_code == 403 and not calls
+    res = speak()
+    assert res.content == b"mp3" and res.headers["content-type"] == "audio/mpeg"
+    status = 401
+    res = speak()
+    assert res.status_code == 502 and "test-only-voice-key" not in res.text

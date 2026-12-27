@@ -24,6 +24,7 @@ export type Config = {
   raptor: boolean
   sample: number
   overrides: Record<string, string>
+  speech?: boolean
 }
 export type Status = 'running' | 'pending' | 'completed' | 'skipped' | 'failed'
 export type Source = {

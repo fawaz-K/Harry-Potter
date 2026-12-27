@@ -140,6 +140,7 @@ class Settings(BaseSettings):
                 self.release_models = True
         return self
 
+    elevenlabs_api_key: SecretStr | None = Field(default=None, exclude=True)
     gemini_enabled: bool = False
     gemini_api_key: SecretStr | None = Field(default=None, exclude=True)
     # A local project label, unchanged when rotating keys within the same project.

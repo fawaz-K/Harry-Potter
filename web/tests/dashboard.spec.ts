@@ -243,3 +243,40 @@ test('inspect a locally recorded stream and its citations', async ({ page }) => 
   if (files.length > 1) await page.getByText('View trace', { exact: true }).first().click()
   await expect(page.locator('article').first()).toContainText('Viewing trace')
 })
+
+test('Listen appears on a verified answer and plays the returned audio', async ({ page }) => {
+  await page.route('**/api/config', (route) =>
+    route.fulfill({
+      json: { profiles: { qwen: { enabled: true, model: 'Qwen' } }, default: 'qwen', speech: true },
+    }),
+  )
+  await page.route('**/api/chat', (route) => {
+    const { conversation_id } = route.request().postDataJSON()
+    const result = { verified: true, answer: '**Blue** [E1].', sources: [], evidence: [] }
+    const event = (name: string, metadata: object) =>
+      'data: ' +
+      JSON.stringify({
+        request_id: 'test',
+        conversation_id,
+        timestamp: new Date().toISOString(),
+        stage: 'pipeline',
+        event: name,
+        status: 'completed',
+        metadata,
+      }) +
+      '\n\n'
+    return route.fulfill({
+      contentType: 'text/event-stream',
+      body: event('pipeline_started', {}) + event('pipeline_completed', { result }),
+    })
+  })
+  await page.route('**/api/speech', (route) => {
+    expect(route.request().postDataJSON()).toEqual({ text: 'Blue.' })
+    return route.fulfill({ contentType: 'audio/mpeg', body: Buffer.from('mp3') })
+  })
+  await page.goto('/')
+  await page.getByLabel('Question', { exact: true }).fill('Which color?')
+  await page.getByTitle('Send question').click()
+  await page.getByRole('button', { name: 'Listen' }).click()
+  await expect(page.getByLabel('Spoken answer')).toBeVisible()
+})
