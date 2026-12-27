@@ -11,7 +11,7 @@ from hp_rag.conversation import reset, saver
 from hp_rag.gemini import Gemini
 from hp_rag.generation import Answer
 from hp_rag.ingest import load
-from hp_rag.optimized import Part, Plan
+from hp_rag.optimized import Part, Plan, Search, Verdicts
 from hp_rag.orchestration import Assistant
 from hp_rag.storage import Store
 
@@ -46,6 +46,19 @@ class Mock:
                 corrected_query=q,
                 clarification=None,
                 parts=[] if chat else [part],
+            )
+        if schema == Search:
+            return Search(query=data["question"])
+        if schema == Verdicts:
+            rows = {r["id"]: r["text"] for r in data["evidence"]}
+            n = len(data["statements"])
+            return Verdicts(
+                supported=[True] * n,
+                reasons=["stated"] * n,
+                quotes=[
+                    [" ".join(rows[c].split()[:8]) for c in claim["citations"]]
+                    for claim in data["statements"]
+                ],
             )
         raise AssertionError(schema)
 

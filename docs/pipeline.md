@@ -1,7 +1,9 @@
 # Optimized RAG pipeline
 
 The pipeline uses one structured planning call. Simple questions
-use hybrid retrieval, BGE reranking, generation and code-based citation validation.
+use hybrid retrieval, BGE reranking, generation, code-based citation validation and one
+model check, with exact quotes, that the cited passages support the answer. A rejected
+simple answer is searched once more using words the narration would likely use.
 Complex questions assess each part separately, generate a combined answer and verify
 claims against the cited passages jointly. Unsupported parts receive at most one
 changed-query retrieval. Verified parts are retained and missing parts are reported.
