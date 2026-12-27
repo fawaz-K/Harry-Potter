@@ -18,18 +18,7 @@ The books are not included. You need your own copy.
 
 ## How it works
 
-~~~mermaid
-flowchart LR
-  Q[Question] --> P[Plan]
-  P --> S[Hybrid search<br/>+ optional RAPTOR / graph]
-  S --> R[Rerank and recover<br/>surrounding text]
-  R --> G[Generate]
-  G --> V{Cited passages<br/>support it?}
-  V -->|yes| A[Cited answer]
-  V -->|no| C[One changed search]
-  C --> S
-  C -->|still unsupported| N[Partial answer<br/>or abstention]
-~~~
+![How it works: the books are indexed once; each question is searched, answered and checked against the cited passages](docs/architecture.svg)
 
 Simple questions get one search and one quote-based support check. Complex questions are split into parts, and their claims are verified together. [Pipeline details](docs/pipeline.md).
 

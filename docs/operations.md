@@ -286,35 +286,7 @@ From Windows PowerShell, this command works directly from the project root witho
 
 The assistant builds a local index of the seven novels during setup. Each time you ask a question, it searches that same index and checks the answer against the passages it found.
 
-~~~mermaid
-flowchart TD
-  subgraph Offline
-    A[Verified text and chapters] --> B[Semantic parents and children]
-    B --> P[SQLite parents and offsets]
-    B --> C[BGE-M3]
-    C --> D[Qdrant dense + sparse + ColBERT]
-    D -->|children and dense vectors| R[Recursive cluster summaries]
-    D -->|children| G[Entities and supported links]
-    G --> H[Louvain communities and reports]
-    R --> S[Versioned auxiliary SQLite snapshots]
-    H --> S
-  end
-  subgraph Online
-    Q[Question and thread] --> T[Analysis, scope and strategy]
-    T --> V[Hybrid retrieval and native RRF]
-    D --> V
-    T -->|as needed| U[Tree and/or graph lookup]
-    S --> U
-    U -->|original child IDs| F[Rank fusion and deduplication]
-    V --> F
-    F --> X[Cross-encoder rerank]
-    X --> Y[Recover parents, merge and budget]
-    P --> Y
-    Y --> Z[Assess, generate, verify citations]
-    Z -->|bounded correction| T
-    Z --> O[Verified answer or abstention]
-  end
-~~~
+![How it works: the books are indexed once; each question is searched, answered and checked against the cited passages](architecture.svg)
 
 ### Preparing the books
 
