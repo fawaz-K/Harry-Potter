@@ -75,7 +75,7 @@ def _search(cfg, name, queries, question):
         ranker = CrossEncoder(cfg)
         try:
             selected = rerank(
-                candidates, queries, ranker, k=8, full=True, diverse=len(queries) > 1, cfg=cfg
+                candidates, queries, ranker, k=8, full=True, cfg=cfg
             )
         finally:
             release(ranker)

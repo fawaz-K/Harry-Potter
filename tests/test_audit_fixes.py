@@ -8,7 +8,7 @@ import pytest
 from test_optimized import Planner
 from test_workflow import create
 
-from hp_rag import gemini, indexes, optimized, web
+from hp_rag import colab, gemini, indexes, optimized, web
 from hp_rag.config import Settings
 from hp_rag.generation import Answer
 from hp_rag.groq_provider import GroqModel
@@ -190,3 +190,24 @@ def test_published_snapshots_stay_readable_after_ollama_patch(
     keys = list(indexes.read_keys(cfg, None, kind, "build"))
     assert keys == [indexes.publication_key("build", meta(v), 0) for v in readable]
     assert indexes.publication_key("build", meta("0.40.25", "other"), 0) not in keys
+
+
+def test_colab_search_reranks_with_the_current_signature(tmp_path, monkeypatch):
+    child = dict(book_id=1, chapter_number=1, source_id="b1:c1", start=0, end=3, original_text="key")
+    found = {"c": dict(child=child, matches={"0": dict(rank=1, score=1.0)})}
+
+    class Encoder:
+        def __init__(self, cfg):
+            pass
+
+        def scores(self, pairs):
+            return [1.0] * len(pairs)
+
+    cfg = Settings(_env_file=None, root=tmp_path, offline=True, llm_provider="qwen")
+    monkeypatch.setattr(colab, "QdrantClient", lambda **kw: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(colab, "search_collection", lambda *a: "name")
+    monkeypatch.setattr(colab, "retrieve", lambda *a, **kw: (found, None))
+    monkeypatch.setattr(colab, "BGE", lambda cfg: None)
+    monkeypatch.setattr(colab, "CrossEncoder", Encoder)
+    query = Query(query_id="0", query="Where?", route="global")
+    assert [r["text"] for r in colab._search(cfg, "name", [query], "Where?")] == ["key"]
