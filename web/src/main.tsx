@@ -137,6 +137,7 @@ function App() {
     } catch {
       warn('Unable to save this conversation in this browser.')
     }
+    return current
   }
   const profile = providers[provider] + ' · ' + model
   const clamp = (n: number) => resize(Math.min(69, Math.max(32, n)))

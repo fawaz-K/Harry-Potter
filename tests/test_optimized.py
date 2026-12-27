@@ -4,7 +4,7 @@ import pytest
 from test_workflow import Mock, create
 
 from hp_rag.generation import Answer
-from hp_rag.optimized import Bundle, Part, Plan, Statement, Support, Verdicts, plan
+from hp_rag.optimized import Bundle, Part, Plan, Search, Statement, Support, Verdicts, plan
 from hp_rag.routing import Auxiliary
 
 
@@ -45,6 +45,8 @@ class Planner(Mock):
                 reason="test",
                 follow_up="Locate the key" if unsupported else None,
             )
+        if schema is Search:
+            return Search(query="Mira lifted the key")
         if schema is Bundle:
             cid = data["evidence"][0]["id"]
             return Bundle(
@@ -67,11 +69,11 @@ class Planner(Mock):
         return super().ask(instruction, data, schema, **kwargs)
 
 
-def test_simple_path_has_only_plan_and_answer(tmp_path):
+def test_simple_path_checks_the_answer(tmp_path):
     llm = Planner()
     state = create(tmp_path, llm=llm).run("Who carried the key?", "a")
     assert state["verified"]
-    assert [schema for schema, _ in llm.requests] == [Plan, Answer]
+    assert [schema for schema, _ in llm.requests] == [Plan, Answer, Verdicts]
 
 
 def test_complex_partial_and_one_retry(tmp_path):
@@ -255,6 +257,28 @@ def test_joint_passage_claim_verification():
     )
     result = nodes["verify"](state)
     assert result["next"] == "finish" and len(result["accepted"]) == 1
+
+
+def test_rejected_simple_answer_is_searched_in_new_words(tmp_path):
+    llm = Planner(bad_id=True)
+    state = create(tmp_path, llm=llm).run("Who carried the key?", "a")
+    assert not state["verified"] and state["retry_count"] == 1
+    assert state["active"][0]["query"] == "Mira lifted the key"
+    assert [schema for schema, _ in llm.requests] == [Plan, Answer, Search, Answer]
+
+
+def test_simple_answer_its_passage_does_not_support_is_withheld(tmp_path):
+    class Doubting(Planner):
+        def ask(self, instruction, data, schema, **kwargs):
+            value = super().ask(instruction, data, schema, **kwargs)
+            if schema is Verdicts:
+                value.supported = [False] * len(value.supported)
+            return value
+
+    llm = Doubting()
+    state = create(tmp_path, llm=llm).run("Who carried the key?", "a")
+    assert not state["verified"] and not state["references"] and state["retry_count"] == 1
+    assert state["answer"]["insufficient_evidence"]
 
 
 def test_fallback_only_after_provider_failure(tmp_path, monkeypatch):
